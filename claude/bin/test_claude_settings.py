@@ -41,7 +41,7 @@ class Env:
         return json.loads(path.read_text())
 
 
-PUB = {"model": "x", "permissions": {"allow": ["Read"]}}
+PUB = {"language": "x", "permissions": {"allow": ["Read"]}}
 PRIV = {"autoMode": {"soft_deny": ["$defaults"]}}
 
 
@@ -54,10 +54,10 @@ class Build(unittest.TestCase):
         self.assertEqual(e.read(e.snap), e.read(e.live))
 
     def test_refuses_a_key_in_both_sources(self):
-        e = Env(PUB, {"model": "y"})
+        e = Env(PUB, {"language": "y"})
         r = e.run("build")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("model", r.stderr)
+        self.assertIn("language", r.stderr)
         self.assertFalse(e.live.exists())
 
     def test_refuses_to_discard_an_agent_edit(self):
@@ -136,18 +136,18 @@ class Absorb(unittest.TestCase):
 
     def test_a_removed_key_is_removed_from_its_owner(self):
         e = self.built()
-        self.edit_live(e, lambda d: d.pop("model"))
+        self.edit_live(e, lambda d: d.pop("language"))
         e.run("absorb")
-        self.assertNotIn("model", e.read(e.public))
+        self.assertNotIn("language", e.read(e.public))
 
     def test_stops_on_a_conflict(self):
         e = self.built()
-        self.edit_live(e, lambda d: d.__setitem__("model", "from-agent"))
-        e.public.write_text(json.dumps({**PUB, "model": "from-source"}))
+        self.edit_live(e, lambda d: d.__setitem__("language", "from-agent"))
+        e.public.write_text(json.dumps({**PUB, "language": "from-source"}))
         r = e.run("absorb")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("model", r.stderr)
-        self.assertEqual(e.read(e.public)["model"], "from-source")
+        self.assertIn("language", r.stderr)
+        self.assertEqual(e.read(e.public)["language"], "from-source")
 
     def test_will_not_publish_a_home_path(self):
         e = self.built()
@@ -174,10 +174,10 @@ class Check(unittest.TestCase):
     def test_reports_an_agent_edit(self):
         e = Env(PUB, PRIV)
         e.run("build")
-        e.live.write_text(json.dumps({**PUB, **PRIV, "model": "z"}))
+        e.live.write_text(json.dumps({**PUB, **PRIV, "language": "z"}))
         r = e.run("check")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("model", r.stdout)
+        self.assertIn("language", r.stdout)
 
 
 class Lint(unittest.TestCase):
@@ -366,6 +366,95 @@ class RevertHooks(unittest.TestCase):
         self.edit_live(e, lambda d: d["hooks"]["Stop"].append(G_GUARD))
         r = e.run("revert-hooks", VI)
         self.assertEqual(r.returncode, 1, "an edit to the guard's own entry must not be reverted as Vibe Island's")
+
+    def test_a_model_switch_alone_is_nothing_to_do(self):
+        e = self.built()
+        self.edit_live(e, lambda d: d.__setitem__("modelSettings", {"m": {"effortLevel": "low"}}))
+        r = e.run("revert-hooks", VI)
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+
+    def test_reverting_hooks_keeps_the_live_model(self):
+        e = self.built()
+
+        def both(d):
+            d["hooks"].setdefault("UserPromptSubmit", []).append(UNGATED)
+            d["effortLevel"] = "low"
+
+        self.edit_live(e, both)
+        r = e.run("revert-hooks", VI)
+        self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
+        self.assertEqual(e.read(e.live)["effortLevel"], "low")
+        self.assertNotIn("UserPromptSubmit", e.read(e.live)["hooks"])
+
+
+SEED_PUB = {**PUB, "effortLevel": "medium"}
+SEED_PRIV = {**PRIV, "model": "opus", "modelSettings": {"m": {"effortLevel": "xhigh"}}}
+
+
+class SeedOnlyKeys(unittest.TestCase):
+    """model / modelSettings / effortLevel: Claude Code rewrites them on every
+    /model or /effort switch. A source value seeds a live file that has none;
+    after that the live value wins and no command counts it as an edit."""
+
+    def built(self) -> Env:
+        e = Env(SEED_PUB, SEED_PRIV)
+        self.assertEqual(e.run("build").returncode, 0)
+        return e
+
+    def switch_effort(self, e: Env) -> None:
+        live = e.read(e.live)
+        live["modelSettings"] = {"m": {"effortLevel": "medium"}}
+        live["effortLevel"] = "high"
+        live["model"] = "sonnet"
+        e.live.write_text(json.dumps(live))
+
+    def test_first_build_seeds_them_from_the_sources(self):
+        e = self.built()
+        live = e.read(e.live)
+        self.assertEqual(live["effortLevel"], "medium")
+        self.assertEqual(live["modelSettings"], {"m": {"effortLevel": "xhigh"}})
+        self.assertEqual(live["model"], "opus")
+
+    def test_check_ignores_a_switch(self):
+        e = self.built()
+        self.switch_effort(e)
+        r = e.run("check")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("in sync", r.stdout)
+
+    def test_check_still_reports_a_real_edit_beside_a_switch(self):
+        e = self.built()
+        self.switch_effort(e)
+        live = e.read(e.live)
+        live["permissions"]["allow"].append("Bash(ls)")
+        e.live.write_text(json.dumps(live))
+        r = e.run("check")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("permissions", r.stdout)
+        self.assertNotIn("model", r.stdout)
+
+    def test_build_keeps_the_live_values(self):
+        e = self.built()
+        self.switch_effort(e)
+        r = e.run("build")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        live = e.read(e.live)
+        self.assertEqual(live["modelSettings"], {"m": {"effortLevel": "medium"}})
+        self.assertEqual((live["effortLevel"], live["model"]), ("high", "sonnet"))
+
+    def test_force_build_keeps_the_live_values_too(self):
+        e = self.built()
+        self.switch_effort(e)
+        self.assertEqual(e.run("build", "--force").returncode, 0)
+        self.assertEqual(e.read(e.live)["model"], "sonnet")
+
+    def test_absorb_moves_nothing(self):
+        e = self.built()
+        self.switch_effort(e)
+        r = e.run("absorb")
+        self.assertIn("nothing to absorb", r.stdout)
+        self.assertEqual(e.read(e.public), SEED_PUB)
+        self.assertEqual(e.read(e.private), SEED_PRIV)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,10 @@ Rules
     a source changed since the build too, it stops and names the key.
   * Comparisons are on parsed JSON, never text: a formatter hook re-indents
     the live file on every agent edit.
+  * `model`, `modelSettings` and `effortLevel` are SEED-ONLY: Claude Code
+    rewrites them on every /model or /effort switch. A source value seeds a
+    live file that lacks one; after that the live value is kept by `build`
+    and ignored by `check`, `absorb` and `revert-hooks`.
   * The public base is linted on every write: no `autoMode`, no `remote`, no
     home paths, nothing credential-shaped. The same check runs as this repo's
     pre-commit hook.
@@ -75,6 +79,28 @@ SNAPSHOT = Path.home() / ".claude/.settings.built.json"
 
 # Keys that must never appear in the public base, whoever adds them.
 PRIVATE_ONLY_KEYS = {"autoMode", "remote"}
+
+# Keys Claude Code rewrites by itself whenever the model or the effort level is
+# switched (/model, /effort, the picker): session state, not configuration.
+# A source may still hold one, and that value SEEDS a live file that has none.
+# Past that the live file owns it: `build` keeps the live value, and `check`,
+# `absorb` and `revert-hooks` never count a change to it as an edit.
+# Why (2026-11-24): modelSettings flipping xhigh -> medium from /effort stopped
+# the settings guard and asked for an absorb several times a day.
+SEED_ONLY_KEYS = {"model", "modelSettings", "effortLevel"}
+
+
+def comparable(settings: dict) -> dict:
+    """`settings` without the seed-only keys: what every comparison looks at."""
+    return {k: v for k, v in settings.items() if k not in SEED_ONLY_KEYS}
+
+
+def keep_live_seed_keys(result: dict, live: dict) -> dict:
+    """`result` with each seed-only key the live file holds carried over."""
+    out = dict(result)
+    for key in SEED_ONLY_KEYS & live.keys():
+        out[key] = live[key]
+    return out
 LEAK_PATTERNS = [
     (re.compile(r"/Users/[^/\"]+"), "a home-directory path"),
     (re.compile(r"/home/[^/\"]+"), "a home-directory path"),
@@ -209,24 +235,33 @@ def cmd_build(force: bool) -> None:
             file=sys.stderr,
         )
     result = merged(public, private)
+    live = {}
+    if LIVE.exists() and force:
+        # --force overwrites even an unreadable file; only the seed-only keys
+        # are wanted from it, so a file that will not parse just has none.
+        try:
+            parsed = json.loads(LIVE.read_text())
+            live = parsed if isinstance(parsed, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            pass
 
     if LIVE.exists() and not force:
         live = load(LIVE)
         if not SNAPSHOT.exists():
-            if live != result:
+            if comparable(live) != comparable(result):
                 die(
                     f"{LIVE} exists and there is no record of a previous build, so its\n"
                     "  contents cannot be told apart from agents' edits. Back it up, then\n"
                     "  `claude-settings build --force` once."
                 )
-        elif live != load(SNAPSHOT):
+        elif comparable(live) != comparable(load(SNAPSHOT)):
             die(
                 f"{LIVE} was edited since the last build (an agent, /permissions, a\n"
                 "  plugin toggle). Run `claude-settings absorb` first — building now would\n"
                 "  discard those edits. `--force` discards them on purpose."
             )
 
-    write_atomic(LIVE, result)
+    write_atomic(LIVE, keep_live_seed_keys(result, live))
     write_atomic(SNAPSHOT, result)
     print(f"built {LIVE}: {len(public)} public + {len(private)} private keys")
 
@@ -286,7 +321,7 @@ def group_label(group) -> str:
 def cmd_absorb() -> None:
     if not SNAPSHOT.exists():
         die("no previous build recorded; run `claude-settings build` first")
-    live, snap = load(LIVE), load(SNAPSHOT)
+    live, snap = comparable(load(LIVE)), comparable(load(SNAPSHOT))
     public, private = load(PUBLIC), load(PRIVATE, required=False)
 
     changed = sorted(k for k in live.keys() | snap.keys() if live.get(k) != snap.get(k))
@@ -355,19 +390,16 @@ def cmd_check() -> None:
     if not SNAPSHOT.exists():
         print("no previous build recorded")
         sys.exit(1)
-    snap = load(SNAPSHOT)
+    snap = comparable(load(SNAPSHOT))
     if LIVE.is_symlink():
         print(f"{LIVE} is a symlink; it should be a built file")
         drift = True
-    live = load(LIVE, required=False)
+    live = comparable(load(LIVE, required=False))
     edited = sorted(k for k in live.keys() | snap.keys() if live.get(k) != snap.get(k))
     if edited:
         print("edited since last build (run absorb): " + ", ".join(edited))
         drift = True
-    try:
-        sources = merged(load(PUBLIC), load(PRIVATE, required=False))
-    except SystemExit:
-        raise
+    sources = comparable(merged(load(PUBLIC), load(PRIVATE, required=False)))
     unbuilt = sorted(k for k in sources.keys() | snap.keys() if sources.get(k) != snap.get(k))
     if unbuilt:
         print("sources changed since last build (run build): " + ", ".join(unbuilt))
@@ -439,15 +471,18 @@ def cmd_revert_hooks(pattern_text: str) -> None:
         print(f"{LIVE} is a symlink; it should be a built file. Run `claude-settings build --force`.")
         sys.exit(1)
     snap = load(SNAPSHOT)
-    live = load(LIVE, required=False)
-    if live == snap:
+    live_full = load(LIVE, required=False)
+    live = comparable(live_full)
+    if live == comparable(snap):
         sys.exit(0)
 
     before, after = _hook_commands(snap, pattern), _hook_commands(live, pattern)
     added = [c for c in after if c not in before]
     removed = [c for c in before if c not in after]
-    if _without_hooks(live, pattern) != _without_hooks(snap, pattern):
-        edited = sorted(k for k in live.keys() | snap.keys() if live.get(k) != snap.get(k))
+    if _without_hooks(live, pattern) != _without_hooks(comparable(snap), pattern):
+        edited = sorted(
+            k for k in live.keys() | comparable(snap).keys() if live.get(k) != snap.get(k)
+        )
         also = f" Hook entries matching {pattern_text!r} changed too." if (added or removed) else ""
         print(
             f"{LIVE} was edited since the last build ({', '.join(edited)}), not only "
@@ -456,7 +491,7 @@ def cmd_revert_hooks(pattern_text: str) -> None:
         )
         sys.exit(1)
 
-    write_atomic(LIVE, snap)
+    write_atomic(LIVE, keep_live_seed_keys(snap, live_full))
     sample = (added or removed or ["only their order or grouping changed"])[0]
     print(
         f"Something rewrote the hook entries matching {pattern_text!r} in {LIVE} "
