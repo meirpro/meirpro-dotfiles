@@ -176,6 +176,16 @@ characters ("why did you add line breaks at char line limits?"). Wrapping is a
 code-file habit; keep it to files whose own convention asks for it (source
 code, a repo's markdown, like this file).
 
+## Browsers you open: headless, muted, closed
+
+Any browser you drive (Playwright, Puppeteer, chrome-devtools, a headless
+shell) runs **headless** unless I need to watch it, runs **muted**
+(`--mute-audio`, or the tool's equivalent), and is **closed when you're
+done**. Pages I asked to look at are the exception: open those in my own
+browser. Stated by the user 2026-11-24 ("when you open in playwright, do it
+headless unless need to see it. and do it muted" / "and close it after youre
+done"). Close only what you opened: other sessions' and tools' browsers stay.
+
 ## Many visual judgment calls → a local vote page
 
 When I have to judge more than about 10 images or options, build a local HTML
