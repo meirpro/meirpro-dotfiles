@@ -247,12 +247,62 @@ For structuring and costing a delegated verify-then-fix run, use the
 - **Never** commit `*.pem`, `*.key`, `*.crt`, `secrets/`, `credentials/`.
 - Describe what an environment variable does; never output its value.
 - **Extracting a secret from `.env*`**: never use shell text tools
-  (`grep`/`sed`/`awk`). Use `python3 <<'EOF' … EOF` (quoted delimiter, not
-  `-c`), pass the value to a subprocess via
-  `env={**os.environ, "X": v}` (never argv), and regex-redact
-  `postgres(?:ql)?://\S+` from captured stderr before printing — target tools
-  echo connection strings in error messages, so `capture_output=True` plus
-  redaction is mandatory.
+  (`grep`/`sed`/`awk`). Write a script file with the Write tool and run it
+  with `python3 -I <file>` (or `python3 <<'EOF' … EOF`, never `-c`); pass the
+  value to a subprocess via `env={**os.environ, "X": v}` (never argv), and
+  regex-redact `postgres(?:ql)?://\S+` from captured stderr before printing —
+  target tools echo connection strings in error messages, so
+  `capture_output=True` plus redaction is mandatory.
+
+### A secret's VALUE never enters the transcript — hooks enforce it
+
+Every tool input, tool result and message is shown, stored and re-read. On
+2026-11-28 an agent rotating a prod database password exposed it three times
+while every rule above was in force. Prose did not hold, so these hooks
+(`claude/hooks/`, tests in `secret_guards.test.py`) now refuse mechanically:
+
+| Hook                                             | Does                                                                                                                                                                                                                                            |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guard_tool_input.py` (PreToolUse, all tools)    | denies a credential-shaped value in any input; asks the user before an MCP tool that returns a secret (`create_postgres_role`, `get_connection_string`, …); denies browser JS that decrypts a secrets API; denies shell writes of authored text |
+| `guard_tool_output.py` (PostToolUse, Bash + MCP) | redacts credentials from results before the model sees them (the transcript stores the redacted copy, measured)                                                                                                                                 |
+| `guard_prompt.py` (UserPromptSubmit)             | warns when YOUR message contains a credential; never blocks                                                                                                                                                                                     |
+
+A refusal is the rule working. Never route around one: no splitting a
+value, base64, a different tool, or an interpreter one-liner. What hooks
+cannot see, and you must hold yourself:
+
+1. **Design credential work so you never know the value.** The user creates
+   or resets it in the provider's console (only they see it) and copies it.
+   Your Write-tool script reads `pbpaste`, checks its SHAPE (scheme, user,
+   host, length), writes it where it belongs, and prints only key names and
+   `user@host`; a second script verifies with a non-secret fact
+   (`current_user`). Never hand a secret to the user through the transcript
+   or a command (`printf … | pbcopy` displays it).
+2. **Prove the plan before creating anything privileged on prod.** Check the
+   grants, permissions or API you depend on actually work FIRST (a read-only
+   query, the docs, a non-prod branch). A prod role, key or token created for a
+   plan that then fails is a live credential to clean up, often one you cannot
+   delete yourself. Least privilege; say what you will create before you do.
+3. **Metadata never needs the value.** To learn which database or host a
+   variable points at, read the variable NAMES, ask the user, or use the
+   host-only one-liner. Never fetch decrypted values to look at part of them.
+4. **Someone else's account is off limits without an explicit go-ahead for
+   that exact probe** (domain-wide delegation, admin APIs, reading another
+   person's mail or Drive), even during their offboarding.
+5. **If a secret does reach the transcript** (yours, or the user pasted it,
+   including a screenshot no hook can read): say so in one line, recommend
+   rotating it, never repeat it, and list any credential you created that
+   still needs deleting.
+
+### Files are written with Write/Edit, never the shell
+
+`echo`/`printf … > file`, `cat > file <<EOF`, `… | tee file` fed by literal
+text and `sed -i` / `perl -i` on a file are refused by `guard_tool_input.py`,
+for every file: memory, CLAUDE.md, scratchpad scripts, commit-message files.
+Write/Edit show a diff, fire the format/lint hooks and keep content off the
+command line. Capturing command OUTPUT (`gh api … > out.json`,
+`cmd > run.log 2>&1`) and bulk edits (`find -exec`, `xargs`, a glob) are
+fine. A genuine exception carries `# allow-shell-write: <reason>` inline.
 
 ## Database Safety
 
