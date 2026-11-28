@@ -1,0 +1,148 @@
+"""Credential-shaped strings: the ONE list every secret guard reads.
+
+Imported by guard_tool_input.py (PreToolUse, every tool), guard_tool_output.py
+(PostToolUse, MCP results) and guard_prompt.py (UserPromptSubmit). One list, so
+a pattern added for one surface protects all three.
+
+WHY (2026-11-28, a contractor offboarding in another repo): an agent called an
+MCP tool whose RESULT carried a new prod database password, then put the full
+connection string inside a Bash `printf ... | pbcopy`, twice. Every rule it
+broke already existed in prose. These patterns make the shape itself the
+trigger, so remembering the rule is no longer what stands in the way.
+
+WHAT IS DELIBERATELY NOT FLAGGED
+  • Placeholders: `user:password@`, `${DB_PASSWORD}`, `<token>`, `****`, `xxxx`,
+    anything containing EXAMPLE / example / placeholder / dummy / fake / test.
+  • Low-entropy filler (`aaaaaaaa…`, `12345678…`): a real key is random.
+  • Names of secrets (`DATABASE_URL`, `api_key=`) with no value next to them —
+    naming a variable is how the safe pattern talks about it.
+  • Public identifiers that only look like keys: Stripe `pk_`, Sentry DSN
+    public keys, Google OAuth client IDs. Leaking them costs nothing.
+  • An AWS access key ID inside a presigned URL (`AWSAccessKeyId=`,
+    `X-Amz-Credential=`): the ID is public and the URL is meant to be fetched.
+  • A prefix glued to a word: `docs/kiosk-setup.md` is not an `sk-` key. Every
+    prefix needs a non-alphanumeric character (or the start) in front of it.
+
+Measured before turning anything on (30 days of transcripts, 250,860 tool
+inputs): the 2026-11-28 pbcopy calls were the only real hits. The false
+positives that shaped the rules above were a filename, an S3 presigned URL and
+fake keys in test files (the input guard exempts test paths).
+
+Never print a match. `describe()` returns a masked shape (first 4 chars +
+length) so a block message can say WHAT tripped without repeating it.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import NamedTuple
+
+# A prefix only counts at a token boundary (see "glued to a word" above).
+_B = r"(?<![A-Za-z0-9])"
+
+# Distinctive-prefix tokens: the prefix alone is strong evidence, so the only
+# extra test is entropy (rules out `sk-ant-xxxxxxxxxxxxxxxxxxxx` in docs).
+_PREFIXED: list[tuple[str, str]] = [
+    ("postgres-url-with-password", r"postgres(?:ql)?://[^\s:/@'\"]+:(?P<v>[^\s@'\"]{8,})@[^\s/'\"]+"),
+    ("mysql/redis/mongo-url-with-password", r"(?:mysql|rediss?|mongodb(?:\+srv)?|amqps?)://[^\s:/@'\"]*:(?P<v>[^\s@'\"]{8,})@[^\s/'\"]+"),
+    ("neon-password", rf"{_B}(?P<v>npg_[A-Za-z0-9]{{12,}})"),
+    ("anthropic-key", rf"{_B}(?P<v>sk-ant-[A-Za-z0-9_\-]{{24,}})"),
+    ("openai-key", rf"{_B}(?P<v>sk-(?:proj-|svcacct-)?[A-Za-z0-9_\-]{{32,}})"),
+    ("github-token", rf"{_B}(?P<v>gh[pousr]_[A-Za-z0-9]{{30,}})"),
+    ("github-pat", rf"{_B}(?P<v>github_pat_[A-Za-z0-9_]{{40,}})"),
+    ("aws-access-key", rf"(?<!AWSAccessKeyId=)(?<!X-Amz-Credential=){_B}(?P<v>(?:AKIA|ASIA)[0-9A-Z]{{16}})"),
+    ("slack-token", rf"{_B}(?P<v>xox[abprs]-[A-Za-z0-9\-]{{10,}})"),
+    ("stripe-secret", rf"{_B}(?P<v>(?:sk|rk)_live_[A-Za-z0-9]{{20,}})"),
+    ("google-api-key", rf"{_B}(?P<v>AIza[0-9A-Za-z_\-]{{35}})"),
+    ("vercel-token", rf"{_B}(?P<v>vc[pk]_[A-Za-z0-9]{{24,}})"),
+    ("resend-key", rf"{_B}(?P<v>re_[A-Za-z0-9]{{8,}}_[A-Za-z0-9]{{16,}})"),
+    ("private-key-block", r"(?P<v>-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----)"),
+    ("jwt", rf"{_B}(?P<v>eyJ[A-Za-z0-9_\-]{{10,}}\.eyJ[A-Za-z0-9_\-]{{10,}}\.[A-Za-z0-9_\-]{{16,}})"),
+    # SQL: CREATE/ALTER ROLE … PASSWORD '…' (a role created through run_sql).
+    ("sql-password", r"(?i)\bPASSWORD\s+'(?P<v>[^'\s]{8,})'"),
+]
+
+# A secret-ish WORD followed by a long random value. Weaker evidence than a
+# prefix, so it needs more entropy and a longer value.
+_ASSIGNED = re.compile(
+    r"(?i)\b(?:password|passwd|pwd|secret|client_secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)"
+    r"[\"']?\s*[:=]\s*[\"']?(?P<v>[A-Za-z0-9+/_\-\.=]{20,})"
+)
+
+_PLACEHOLDER = re.compile(
+    r"(?i)example|placeholder|dummy|fake|sample|redacted|changeme|your[_-]|test|"
+    r"xxxx|\*\*\*\*|\.\.\.|<[^>]*>|\$\{|\$[A-Z_]{3,}|%[sd]|\{\{"
+)
+
+_COMPILED = [(name, re.compile(rx)) for name, rx in _PREFIXED]
+
+
+class Hit(NamedTuple):
+    kind: str
+    masked: str
+
+
+def entropy(s: str) -> float:
+    if not s:
+        return 0.0
+    n = len(s)
+    return -sum(c / n * math.log2(c / n) for c in (s.count(ch) for ch in set(s)))
+
+
+def _real(value: str, min_entropy: float) -> bool:
+    if _PLACEHOLDER.search(value):
+        return False
+    return entropy(value) >= min_entropy
+
+
+def describe(value: str) -> str:
+    """A masked shape that is safe to print: never more than 4 characters."""
+    return f"{value[:4]}…({len(value)} chars)"
+
+
+def find(text: str, limit: int = 5) -> list[Hit]:
+    """Credential-shaped values in `text`, masked. Empty list when clean."""
+    hits: list[Hit] = []
+    if not text:
+        return hits
+    for name, rx in _COMPILED:
+        for m in rx.finditer(text):
+            v = m.group("v")
+            # The whole match is checked for placeholders too: in a URL the
+            # tell (`<password>`, `${PGPASSWORD}`) can sit outside the value.
+            if _PLACEHOLDER.search(m.group(0)):
+                continue
+            if name == "private-key-block" or entropy(v) >= 3.0:
+                hits.append(Hit(name, describe(v)))
+                if len(hits) >= limit:
+                    return hits
+    for m in _ASSIGNED.finditer(text):
+        v = m.group("v")
+        if _real(v, 3.8) and not v.isalpha():
+            hits.append(Hit("secret-assignment", describe(v)))
+            if len(hits) >= limit:
+                break
+    return hits
+
+
+def redact(text: str) -> tuple[str, list[Hit]]:
+    """Replace every credential value in `text` with a masked marker."""
+    hits = find(text, limit=1000)
+    if not hits:
+        return text, hits
+    out = text
+
+    def sub(m: re.Match[str], kind: str, min_entropy: float) -> str:
+        v = m.group("v")
+        if _PLACEHOLDER.search(m.group(0)) or (kind != "private-key-block" and entropy(v) < min_entropy):
+            return m.group(0)
+        s, e = m.span("v")
+        base = m.start()
+        whole = m.group(0)
+        return whole[: s - base] + f"[REDACTED {kind}]" + whole[e - base :]
+
+    for name, rx in _COMPILED:
+        out = rx.sub(lambda m, n=name: sub(m, n, 3.0), out)
+    out = _ASSIGNED.sub(lambda m: sub(m, "secret-assignment", 3.8), out)
+    return out, hits

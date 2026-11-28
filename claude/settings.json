@@ -113,9 +113,26 @@
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "python3 -I ~/.claude/hooks/guard_tool_output.py",
+            "type": "command"
+          }
+        ],
+        "matcher": "Bash|mcp__.*"
       }
     ],
     "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "python3 -I ~/.claude/hooks/guard_tool_input.py",
+            "type": "command"
+          }
+        ]
+      },
       {
         "hooks": [
           {
@@ -171,6 +188,16 @@
           }
         ],
         "matcher": "startup|resume|clear|compact"
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "command": "python3 -I ~/.claude/hooks/guard_prompt.py",
+            "type": "command"
+          }
+        ]
       }
     ]
   },
