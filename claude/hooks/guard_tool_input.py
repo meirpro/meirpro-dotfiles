@@ -21,10 +21,10 @@ Prose did not hold, so each of those is now a refusal:
      (secret_patterns.py) is denied. Exempt: Write/Edit into a test or fixture
      path, where fake keys are expected. No inline escape: there is no good
      reason for a real secret to be in a tool call.
-  B. MCP TOOLS THAT RETURN A SECRET — `ask`: the user sees the permission
-     prompt with the reason and decides. The result is still redacted by
-     guard_tool_output.py if it is approved, but the credential now EXISTS on
-     the server, which redaction cannot undo.
+  B. (removed 2026-11-29: see below.)
+  E. THE VAULT — a Read of, or a displaying shell command on, a file in
+     ~/.claude/state/secrets (secret_vault.py) is denied. `pbcopy < file` and
+     a script that reads it are fine: nothing is shown.
   C. BROWSER JS THAT DECRYPTS — page scripts asking a secrets API for
      decrypted values are denied. Reading names is enough; ask the user.
   D. SHELL WRITES OF AUTHORED TEXT — `echo/printf … > f`, `cat <<EOF > f`,
@@ -52,8 +52,10 @@ import os
 import re
 import shlex
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import guard_log  # noqa: E402
 import secret_patterns  # noqa: E402
 
 # ── A ────────────────────────────────────────────────────────────────────────
@@ -93,29 +95,36 @@ def check_credentials(tool: str, ti: dict) -> str | None:
     )
 
 
-# ── B ────────────────────────────────────────────────────────────────────────
-# The tool NAME after `mcp__<server>__`. Known offenders first, then the shape.
-SECRET_RETURNING = re.compile(
-    r"(?i)^(create_postgres_role|reset_postgres_role_password|get_connection_string"
-    r"|get_realtime_secret|create_credential|rotate_credential|rotate_auth_oauth_client_secret"
-    r"|create_api_key|create_access_token|reveal_\w+"
-    r"|\w*(secret|password|connection_string|credential)\w*)$"
+# ── B (removed 2026-11-29) ──────────────────────────────────────────────────
+# B used to `ask` before an MCP tool that returns a secret. The user dropped it:
+# guard_tool_output.py now sends such a value to their clipboard and the vault,
+# and the model sees only a label. "Prove the plan before creating anything
+# privileged on prod" stays a prose rule (CLAUDE.md), which no hook can judge.
+
+
+# ── E ────────────────────────────────────────────────────────────────────────
+# The vault (secret_vault.py) holds real values for scripts to read. Reading
+# one into the transcript is the leak the vault exists to prevent.
+VAULT_RE = re.compile(r"\.claude/state/secrets(/|\b)")
+DISPLAY_CMDS = re.compile(
+    r"(?:^|[\s;&|(`$])(cat|head|tail|less|more|bat|nl|xxd|od|hexdump|strings|grep|rg|awk|sed|cut|tr|base64|"
+    r"echo|printf|diff|cmp|wc|sort|uniq|file|column|jq)\b"
 )
 
 
-def check_mcp(tool: str) -> str | None:
-    if not tool.startswith("mcp__"):
+def check_vault(tool: str, ti: dict) -> str | None:
+    blob = json.dumps(ti)
+    if not VAULT_RE.search(blob):
         return None
-    name = tool.split("__", 2)[-1]
-    if not SECRET_RETURNING.match(name):
-        return None
-    return (
-        f"`{name}` returns or creates a secret. Its RESULT would put the value in "
-        "the transcript, and the credential will exist on the server even if the "
-        "output is redacted. Prefer having the user do this in the provider's "
-        "console, so only they ever see the value. Approve only if you want the "
-        "agent to create/read it (the output will be redacted)."
-    )
+    if tool in ("Read", "Grep", "NotebookRead") or (tool == "Bash" and DISPLAY_CMDS.search(str(ti.get("command") or ""))):
+        return (
+            "BLOCKED — that would display a file from the secrets vault "
+            "(~/.claude/state/secrets). Those files exist so the value never enters the "
+            "transcript. Move it with `pbcopy < <file>` or a Write-tool script run via "
+            "`python3 -I` that reads the file and prints only names, matches and "
+            "user@host."
+        )
+    return None
 
 
 # ── C ────────────────────────────────────────────────────────────────────────
@@ -242,8 +251,34 @@ def check_shell_write(cmd: str) -> str | None:
     return None
 
 
+# D is broad on purpose (the user: "anything that can use edit or write
+# tools"): on 30 days of history it matched 6.7% of Bash calls. Whether that
+# friction pays is decided by measuring, not by remembering to: every refusal
+# is logged (guard_log.py), and after REVIEW_AFTER the refusal itself tells
+# the agent to raise the review with the user. Move the date when reviewed.
+REVIEW_AFTER = "2026-12-20"
+
+
+def review_note(today: str | None = None) -> str:
+    today = today or time.strftime("%Y-%m-%d")
+    if today <= REVIEW_AFTER:
+        return ""
+    return (
+        f"\n\nREVIEW DUE: this rule's review date ({REVIEW_AFTER}) has passed. Tell the "
+        "user once this session, and run `python3 ~/.claude/hooks/guard_report.py` "
+        "to show how often it fired, so they can keep it, soften it to a warning, "
+        "or narrow it. Then carry on with the Write/Edit tool."
+    )
+
+
 def shell_write_msg(what: str, target: str, edit: bool = False) -> str:
     tool = "Edit" if edit else "Write (or Edit, for a change to an existing file)"
+    ext = os.path.splitext(target)[1][:8] or "(none)"
+    guard_log.log("shell-write", "Bash", kind=what.split(" ", 1)[0], ext=ext)
+    return shell_write_text(what, target, tool) + review_note()
+
+
+def shell_write_text(what: str, target: str, tool: str) -> str:
     return (
         f"BLOCKED — writing authored text to a file through the shell (`{what}`).\n"
         f"Use the {tool} tool for {target}. Edit/Write show a reviewable diff, fire "
@@ -267,9 +302,17 @@ def main() -> int:
     if not isinstance(ti, dict):
         return 0
 
-    reason = check_credentials(tool, ti) or check_browser(tool, ti)
+    reason, check = None, ""
+    for name, fn in (("credential-in-input", lambda: check_credentials(tool, ti)),
+                     ("vault-display", lambda: check_vault(tool, ti)),
+                     ("browser-decrypt", lambda: check_browser(tool, ti))):
+        reason = fn()
+        if reason:
+            check = name
+            guard_log.log(check, tool)
+            break
     if not reason and tool == "Bash":
-        reason = check_shell_write(str(ti.get("command") or ""))
+        reason = check_shell_write(str(ti.get("command") or ""))  # logs itself
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -278,13 +321,6 @@ def main() -> int:
         }}))
         return 0
 
-    ask = check_mcp(tool)
-    if ask:
-        print(json.dumps({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "ask",
-            "permissionDecisionReason": ask,
-        }}))
     return 0
 
 

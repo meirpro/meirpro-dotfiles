@@ -126,6 +126,55 @@ def find(text: str, limit: int = 5) -> list[Hit]:
     return hits
 
 
+class Secret(NamedTuple):
+    kind: str
+    value: str  # the REAL value: never print it, never put it in a hook message
+    label: str  # safe to show: `scheme://user@host` for a URL, else describe()
+
+
+_URL_TAIL = re.compile(r"[^\s'\"<>]*")
+
+
+def extract(text: str) -> list[Secret]:
+    """The real values behind find(), for the vault (secret_vault.py) and the
+    clipboard. A connection URL is returned WHOLE (scheme to the end of its
+    query), because the URL is what gets pasted; its password is not returned
+    a second time. A private-key header is not returned: the header alone is
+    useless and the body is not matched."""
+    out: list[Secret] = []
+    if not text:
+        return out
+    work = text
+    for name, rx in _COMPILED:
+        if name == "private-key-block":
+            continue
+        for m in rx.finditer(work):
+            v = m.group("v")
+            if _PLACEHOLDER.search(m.group(0)) or entropy(v) < 3.0:
+                continue
+            if name.endswith("-url-with-password"):
+                tail = _URL_TAIL.match(work, m.end())
+                value = m.group(0) + (tail.group(0) if tail else "")
+                scheme, rest = value.split("://", 1)
+                user = rest.split(":", 1)[0]
+                host = rest.split("@", 1)[1].split("/", 1)[0].split("?", 1)[0]
+                label = f"{scheme}://{user}@{host}"
+                s, e = m.start(), m.end() + (len(tail.group(0)) if tail else 0)
+            else:
+                value, label = v, describe(v)
+                s, e = m.span("v")
+            out.append(Secret(name, value, label))
+            # Blank the span so a later pattern (the npg_ password inside a
+            # URL) does not return the same secret again.
+            work = work[:s] + " " * (e - s) + work[e:]
+    for m in _ASSIGNED.finditer(work):
+        v = m.group("v")
+        if _real(v, 3.8) and not v.isalpha():
+            out.append(Secret("secret-assignment", v, describe(v)))
+    seen: set[str] = set()
+    return [s for s in out if not (s.value in seen or seen.add(s.value))]
+
+
 def redact(text: str) -> tuple[str, list[Hit]]:
     """Replace every credential value in `text` with a masked marker."""
     hits = find(text, limit=1000)

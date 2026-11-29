@@ -48,10 +48,19 @@ def check(label: str, got, want) -> None:
     print(f"  {'ok  ' if ok else 'FAIL'} {label}" + ("" if ok else f"   got={got!r} want={want!r}"))
 
 
+import tempfile  # noqa: E402
+
+SCRATCH = tempfile.mkdtemp(prefix="secret-guards-test-")
+VAULT = os.path.join(SCRATCH, "vault")
+ENV = {**os.environ, "CLAUDE_SECRET_VAULT": VAULT, "CLAUDE_SECRET_CLIPBOARD": "0",
+       "CLAUDE_GUARD_LOG": os.path.join(SCRATCH, "guard-log.jsonl")}
+
+
 def run(script: str, payload: dict) -> dict:
+    payload = {"session_id": "test-session", **payload}
     p = subprocess.run(
         [sys.executable, "-I", os.path.join(HERE, script)],
-        input=json.dumps(payload), capture_output=True, text=True, timeout=20,
+        input=json.dumps(payload), capture_output=True, text=True, timeout=20, env=ENV,
     )
     return json.loads(p.stdout) if p.stdout.strip() else {}
 
@@ -95,12 +104,26 @@ check("Edit fixture dir", decision("Edit", {"file_path": "/r/test/fixtures/a.jso
 check("the safe pattern itself", decision("Bash", {"command": "python3 -I /scratch/swap_db_url.py"}), "allow")
 check("naming the var", decision("Bash", {"command": "node -e 'console.log(new URL(process.env.DATABASE_URL).host)'"}), "allow")
 
-print("guard_tool_input B — MCP tools that return a secret → ask:")
-check("neon create_postgres_role", decision("mcp__Neon__create_postgres_role", {"projectId": "p"}), "ask")
-check("neon get_connection_string", decision("mcp__plugin_neon_neon__get_connection_string", {}), "ask")
-check("rotate_auth_oauth_client_secret", decision("mcp__x__rotate_auth_oauth_client_secret", {}), "ask")
-check("ordinary MCP read", decision("mcp__Neon__list_projects", {}), "allow")
-check("sentry search", decision("mcp__sentry__search_issues", {"query": "x"}), "allow")
+print("secret_patterns.extract — real values for the vault:")
+ex = sp.extract(f'{{"password": "{NEON}", "uri": "{PG_URL}"}}')
+check("url returned whole, with its query", any(s.value == PG_URL for s in ex), True)
+check("url label hides the password", [s.label for s in ex if s.value == PG_URL], ["postgresql://app_user@ep-cool-host-123.us-east-2.aws.neon.tech"])
+check("bare password kept when outside the url", any(s.value == NEON for s in ex), True)
+check("password inside the url not returned twice", [s.kind for s in sp.extract(PG_URL)], ["postgres-url-with-password"])
+check("labels never carry a value", all(NEON not in s.label and ANTHROPIC not in s.label for s in sp.extract(PG_URL + " " + ANTHROPIC)), True)
+
+print("guard_tool_input B removed — secret-returning MCP tools run without a prompt:")
+check("neon create_postgres_role", decision("mcp__Neon__create_postgres_role", {"projectId": "p"}), "allow")
+check("neon get_connection_string", decision("mcp__plugin_neon_neon__get_connection_string", {}), "allow")
+
+print("guard_tool_input E — the vault is never displayed:")
+VF = "/Users/u/.claude/state/secrets/s1/1-neon-password-abc"
+check("Read a vault file", decision("Read", {"file_path": VF}), "deny")
+check("cat a vault file", decision("Bash", {"command": f"cat {VF}"}), "deny")
+check("head via ~", decision("Bash", {"command": "head -c 20 ~/.claude/state/secrets/s1/*"}), "deny")
+check("pbcopy < vault file", decision("Bash", {"command": f"pbcopy < {VF}"}), "allow")
+check("script reads the vault", decision("Bash", {"command": f"python3 -I /scratch/place.py {VF}"}), "allow")
+check("ls the vault", decision("Bash", {"command": "ls ~/.claude/state/secrets/s1"}), "allow")
 
 print("guard_tool_input C — browser JS that decrypts:")
 check("vercel decrypt=true", decision("mcp__claude-in-chrome__javascript_tool", {"text": "fetch('/api/v9/projects/p/env?decrypt=true')"}), "deny")
@@ -152,12 +175,47 @@ check("bash stdout redacted", ANTHROPIC not in upd.get("stdout", ANTHROPIC), Tru
 check("bash keeps fields", sorted(upd) == ["interrupted", "isImage", "stderr", "stdout"], True)
 check("clean output untouched", run("guard_tool_output.py", {"tool_name": "Bash", "tool_response": {"stdout": "ok"}}), {})
 
-print("guard_prompt — warns, never blocks:")
-out = run("guard_prompt.py", {"prompt": f"here is the env:\nDATABASE_URL={PG_URL}"})
+
+def vault_values() -> list[str]:
+    d = os.path.join(VAULT, "test-session")
+    return [open(os.path.join(d, f)).read() for f in sorted(os.listdir(d))] if os.path.isdir(d) else []
+
+
+out = run("guard_tool_output.py", {"tool_name": "mcp__Neon__create_postgres_role",
+                                   "tool_response": [{"type": "text", "text": json.dumps({"password": NEON, "uri": PG_URL})}]})
+ctx = (out.get("hookSpecificOutput") or {}).get("additionalContext", "")
+check("url saved to the vault whole", PG_URL in vault_values(), True)
+check("password inside the url not saved twice", NEON in vault_values(), False)
+check("model told the vault path", VAULT in ctx, True)
+check("model told the safe label", "postgresql://app_user@ep-cool-host-123" in ctx, True)
+check("context and message never carry a value", NEON not in json.dumps(out), True)
+d = os.path.join(VAULT, "test-session")
+check("vault file is 600", oct(os.stat(os.path.join(d, os.listdir(d)[0])).st_mode & 0o777), "0o600")
+before = len(vault_values())
+run("guard_tool_output.py", {"tool_name": "Bash", "tool_response": {"stdout": PG_URL}})
+check("same value not saved twice", len(vault_values()), before)
+
+print("guard_prompt — saves for scripts, warns, never blocks:")
+out = run("guard_prompt.py", {"prompt": f"here is the env:\nANTHROPIC_API_KEY={ANTHROPIC}"})
 check("warns the user", "systemMessage" in out, True)
 check("does not block", "decision" not in out, True)
-check("warning never repeats the value", NEON not in json.dumps(out), True)
+check("pasted key saved to the vault", ANTHROPIC in vault_values(), True)
+check("model gets the path", VAULT in json.dumps(out), True)
+check("warning never repeats the value", ANTHROPIC not in json.dumps(out), True)
 check("clean prompt silent", run("guard_prompt.py", {"prompt": "rotate the DB password please"}), {})
+
+print("guard_tool_input D — review date and log:")
+import guard_tool_input as gti  # noqa: E402
+check("no review note before the date", gti.review_note("2026-12-01"), "")
+check("review note after the date", "guard_report.py" in gti.review_note("2027-01-05"), True)
+log = [json.loads(x) for x in open(ENV["CLAUDE_GUARD_LOG"])]
+check("shell-write refusals logged", any(r["check"] == "shell-write" and r.get("ext") == ".md" for r in log), True)
+check("log never holds a command or value", all(NEON not in json.dumps(r) and "MEMORY" not in json.dumps(r) for r in log), True)
+rep = subprocess.run([sys.executable, "-I", os.path.join(HERE, "guard_report.py")], capture_output=True, text=True, env=ENV)
+check("guard_report runs", rep.returncode == 0 and "shell-write" in rep.stdout, True)
+
+import shutil  # noqa: E402
+shutil.rmtree(SCRATCH, ignore_errors=True)
 
 print(f"\n{'ALL PASS' if not fails else f'{fails} FAILED'}")
 sys.exit(1 if fails else 0)

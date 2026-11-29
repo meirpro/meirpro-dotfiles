@@ -261,11 +261,21 @@ Every tool input, tool result and message is shown, stored and re-read. On
 while every rule above was in force. Prose did not hold, so these hooks
 (`claude/hooks/`, tests in `secret_guards.test.py`) now refuse mechanically:
 
-| Hook                                             | Does                                                                                                                                                                                                                                            |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `guard_tool_input.py` (PreToolUse, all tools)    | denies a credential-shaped value in any input; asks the user before an MCP tool that returns a secret (`create_postgres_role`, `get_connection_string`, …); denies browser JS that decrypts a secrets API; denies shell writes of authored text |
-| `guard_tool_output.py` (PostToolUse, Bash + MCP) | redacts credentials from results before the model sees them (the transcript stores the redacted copy, measured)                                                                                                                                 |
-| `guard_prompt.py` (UserPromptSubmit)             | warns when YOUR message contains a credential; never blocks                                                                                                                                                                                     |
+| Hook                                             | Does                                                                                                                                                                                                       |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `guard_tool_input.py` (PreToolUse, all tools)    | denies a credential-shaped value in any input; denies displaying a vault file; denies browser JS that decrypts a secrets API; denies shell writes of authored text                                         |
+| `guard_tool_output.py` (PostToolUse, Bash + MCP) | redacts credentials from results (the transcript stores the redacted copy, measured), saves each to the vault and copies it to the user's clipboard; the model gets the vault path and a `user@host` label |
+| `guard_prompt.py` (UserPromptSubmit)             | when YOUR message contains a credential: saves it to the vault and reminds you it is in the transcript; never blocks                                                                                       |
+
+**The vault**: `~/.claude/state/secrets/<session>/` (600, pruned after
+24 h). A secret-returning tool (`create_postgres_role`,
+`get_connection_string`, …) needs no permission prompt: its value lands on the
+user's clipboard. Tell the user in one line what is there (the label) and
+where to paste it. To put it in a file or another command, a Write-tool
+script reads the vault file; `pbcopy < <file>` re-copies it. When the user
+pastes a credential and asks for something done with it (which env var holds
+it, put it in place, rotate it), do it by script from the vault: compare by
+equality or hash, print only names, match/no-match and `user@host`.
 
 A refusal is the rule working. Never route around one: no splitting a
 value, base64, a different tool, or an interpreter one-liner. What hooks
@@ -276,8 +286,9 @@ cannot see, and you must hold yourself:
    Your Write-tool script reads `pbpaste`, checks its SHAPE (scheme, user,
    host, length), writes it where it belongs, and prints only key names and
    `user@host`; a second script verifies with a non-secret fact
-   (`current_user`). Never hand a secret to the user through the transcript
-   or a command (`printf … | pbcopy` displays it).
+   (`current_user`). To hand a secret TO the user, copy it from its file or
+   the vault (`pbcopy < file`, or a script); never through the transcript or
+   a command line (`printf … | pbcopy` displays it).
 2. **Prove the plan before creating anything privileged on prod.** Check the
    grants, permissions or API you depend on actually work FIRST (a read-only
    query, the docs, a non-prod branch). A prod role, key or token created for a
@@ -289,10 +300,10 @@ cannot see, and you must hold yourself:
 4. **Someone else's account is off limits without an explicit go-ahead for
    that exact probe** (domain-wide delegation, admin APIs, reading another
    person's mail or Drive), even during their offboarding.
-5. **If a secret does reach the transcript** (yours, or the user pasted it,
-   including a screenshot no hook can read): say so in one line, recommend
-   rotating it, never repeat it, and list any credential you created that
-   still needs deleting.
+5. **If a secret does reach the transcript** (yours, or a paste the user did
+   not ask you to use, including a screenshot no hook can read): say so in one
+   line, recommend rotating it, never repeat it, and list any credential you
+   created that still needs deleting.
 
 ### Files are written with Write/Edit, never the shell
 
@@ -303,6 +314,13 @@ Write/Edit show a diff, fire the format/lint hooks and keep content off the
 command line. Capturing command OUTPUT (`gh api … > out.json`,
 `cmd > run.log 2>&1`) and bulk edits (`find -exec`, `xargs`, a glob) are
 fine. A genuine exception carries `# allow-shell-write: <reason>` inline.
+
+**Under review until 2026-12-20** (it refuses ~1 in 15 past Bash calls).
+Every guard firing is logged without commands or values
+(`~/.claude/state/guard-log.jsonl`). After that date the refusal itself says
+the review is due: tell the user and run
+`python3 ~/.claude/hooks/guard_report.py`, so they can decide to keep,
+narrow or soften the rule.
 
 ## Database Safety
 
