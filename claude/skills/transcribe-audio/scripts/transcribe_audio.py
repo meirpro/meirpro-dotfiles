@@ -20,6 +20,7 @@ SKILL.md for how to find or create one).
 """
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -169,8 +170,14 @@ def main():
     )
     parser.add_argument(
         "--model",
-        default="openai/whisper-large-v3-turbo",
-        help="HuggingFace model id or local path (default: whisper-large-v3-turbo).",
+        # The stock turbo lives on disk in the durable folder; the hub id is only a
+        # fallback (it needs the network: offline, the hub id fails outright).
+        default=(
+            os.path.expanduser("~/.local/share/hebrew-stt/models/whisper-large-v3-turbo")
+            if os.path.isdir(os.path.expanduser("~/.local/share/hebrew-stt/models/whisper-large-v3-turbo"))
+            else "openai/whisper-large-v3-turbo"
+        ),
+        help="HuggingFace model id or local path (default: the local whisper-large-v3-turbo).",
     )
     parser.add_argument(
         "--robust",

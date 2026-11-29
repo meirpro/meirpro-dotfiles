@@ -51,9 +51,12 @@ set the Hebrew model was tested with.)
   loaded once: ~9.5x real time. Re-download (the curl recipe below, repo
   `ivrit-ai/whisper-large-v3-turbo`) into that same directory if it is lost.
   No off-machine copy is kept yet.
-- The stock `openai/whisper-large-v3-turbo` is NOT cached any more; it
-  downloads ~1.5 GB on first use. Fetch it with curl (below) if the Python
-  downloader stalls.
+- `~/.local/share/hebrew-stt/models/whisper-large-v3-turbo` — the stock
+  `openai/whisper-large-v3-turbo`, back on disk. The script defaults to this
+  directory when it exists; only without it does it fall back to the hub id,
+  which fails offline with "couldn't connect to huggingface.co" (hit
+  2026-11-02 before the default pointed here). English WhatsApp video:
+  `ffmpeg -i in.mp4 -vn -ac 1 -ar 16000 audio.wav` first, then transcribe.
 
 ## Environment discovery — don't repeat these dead ends
 
@@ -67,6 +70,10 @@ set the Hebrew model was tested with.)
 
 ## Handling the output
 
+- **A forced `--language` TRANSLATES foreign words instead of transcribing them.** Observed 2026-10-26 checking a
+  French-accented robot's lines: with `language=english`, "Très cool!" came back as "Very cool!" every time, so two
+  good takes were re-recorded for nothing. Before calling a mixed-language take wrong, transcribe it again with the
+  other language (`french`): it came back "Très cool!". Same risk for any loanword phrase (voilà, mon ami).
 - **Spoken numbers are unreliable.** Whisper garbles digits routinely
   ("335" ↔ "339", "1,005" ↔ "1,017"). Flag every number in a transcript as
   needing confirmation by ear before anyone acts on it.
