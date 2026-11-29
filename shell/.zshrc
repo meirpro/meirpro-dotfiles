@@ -64,3 +64,6 @@ export PATH=$PATH:$HOME/.maestro/bin
 # Android SDK — adb / emulator on PATH (JAVA_HOME + ANDROID_HOME for gradle)
 export ANDROID_HOME="$HOME/Library/Android/sdk"
 export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
+
+# sentry
+fpath=("$HOME/.local/share/zsh/site-functions" $fpath); if [[ -o interactive ]]; then if ! (( $+functions[compdef] )); then autoload -Uz compinit; compinit; fi; autoload -Uz _sentry; compdef _sentry sentry; fi
