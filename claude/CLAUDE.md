@@ -149,6 +149,19 @@ module's real exports.
 Don't retrofit a whole lint stack mid-task to add one guard — add the rule now,
 note "formalize into ESLint/CI" as follow-up.
 
+### "Revisit this later" goes in the code, armed by a date
+
+When a rule, guard or workaround should be re-judged later (it may be too
+broad, a pin may be stale, an exception should end), don't leave a note or a
+calendar reminder. Put a date constant next to the code (`REVIEW_AFTER =
+"2026-12-20"`), and log every time it fires (counts only, no content). Until
+the date nothing changes; after it, the code's own output (the refusal, the
+warning, a failing test) says the review is due, tells the agent to raise it
+with the user, and names the report command over the log. Then the reminder
+arrives exactly when the thing happens, with the data to decide. A test pins
+both sides of the date. The user liked this (2026-11-29); worked example:
+`claude/hooks/guard_tool_input.py` (`review_note`) with `guard_report.py`.
+
 ## Times you tell ME are New York time
 
 When you report a time to me in conversation — "merged at", "the run finished
