@@ -199,6 +199,14 @@ browser. Stated by the user 2026-11-24 ("when you open in playwright, do it
 headless unless need to see it. and do it muted" / "and close it after youre
 done"). Close only what you opened: other sessions' and tools' browsers stay.
 
+**Playwright MCP is one server shared by every session** (2026-11-29,
+`hooks/playwright-shared`, wired by SessionStart, PreToolUse and SessionEnd).
+It is already headless and muted; each session gets its own clean context
+(own tabs, no saved logins). `browser_close` closes only YOUR context, so
+"close when done" means calling it; never kill the server or its browser
+process. If a call says the server is not connected, the hook has restarted
+it: wait ~20 s and retry once.
+
 ## Many visual judgment calls → a local vote page
 
 When I have to judge more than about 10 images or options, build a local HTML

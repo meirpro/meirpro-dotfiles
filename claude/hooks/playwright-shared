@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""playwright-shared: ONE Playwright MCP server for every Claude Code session.
+
+WHY (2026-11-29, Meir): a stdio Playwright MCP is one ~200 MB node server per
+session, started even when the session never opens a browser, and the
+persistent profile let only one session drive a browser at a time ("Browser
+is already in use"). With ~10 sessions open that is ~2 GB of idle servers.
+"Things that run their own server for each session are killers I don't need."
+
+So the MCP entry is `"type": "http"` at http://127.0.0.1:<PORT>/mcp, and this
+script owns that one server:
+
+  ensure       start it if nothing listens on PORT; wait until it does.
+               SessionStart and PreToolUse(mcp__playwright__.*) call it, so a
+               server that died is back on the next browser call. Fast path
+               (already up) is one TCP connect.
+  stop-if-last SessionEnd: stop the server only when no OTHER claude process
+               is left. Reads the hook JSON on stdin; `/clear` is not an end.
+  stop         stop it now.
+  status       one line: up/down, pid, version, port.
+
+Measured on 0.0.86 before this was wired (scratchpad spike, two HTTP clients):
+  * `--isolated` gives ONE browser process with one context per client. Each
+    session has its own tabs and cookies, starting clean.
+  * `browser_close` from one client closes only ITS context; the other client
+    kept working, and the first could navigate again.
+  * downloads land in --output-dir under their real names.
+
+Browser: Playwright's bundled Chromium (`--browser chromium`), never the
+branded /Applications/Google Chrome.app (it leaves a ~640 MB code-sign clone
+whenever it is killed; see the machine CLAUDE.md). Headless, muted.
+
+UPGRADE: change VERSION, run `playwright-shared stop`; the next browser call
+starts the new one. A new version may need
+`npx -y @playwright/mcp@<v> install-browser chromium` (the error says so).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+VERSION = "0.0.86"
+PORT = int(os.environ.get("PLAYWRIGHT_SHARED_PORT", "8931"))
+HOST = "127.0.0.1"
+STATE = os.path.expanduser(os.environ.get("PLAYWRIGHT_SHARED_DIR", "~/.claude/state/playwright-shared"))
+OUT = os.path.join(STATE, "output")  # downloads, snapshots, console logs
+LOG = os.path.join(STATE, "server.log")
+LOCK = os.path.join(STATE, "starting.lock")
+CONFIG = os.path.join(STATE, "config.json")
+START_WAIT_S = 45  # first start may install the npx package
+OUTPUT_KEEP_DAYS = 7
+
+
+def listening() -> bool:
+    try:
+        with socket.create_connection((HOST, PORT), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def server_pids() -> list[int]:
+    out = subprocess.run(["lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN", "-t"],
+                         capture_output=True, text=True).stdout
+    pids = []
+    for p in out.split():  # only ever touch OUR server, never whatever else holds the port
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", p], capture_output=True, text=True).stdout
+        if "playwright" in cmd and "mcp" in cmd:
+            pids.append(int(p))
+    return pids
+
+
+def npx() -> str:
+    found = shutil.which("npx")
+    if found:
+        return found
+    fallback = os.path.expanduser("~/.local/node/bin/npx")
+    return fallback if os.path.exists(fallback) else "npx"
+
+
+def prune_output() -> None:
+    cutoff = time.time() - OUTPUT_KEEP_DAYS * 86400
+    for root, _, files in os.walk(OUT):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                if os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+            except OSError:
+                pass
+
+
+def write_config() -> None:
+    cfg = {"browser": {"launchOptions": {"args": ["--mute-audio"]}}}
+    with open(CONFIG, "w") as fh:
+        json.dump(cfg, fh)
+
+
+def start() -> None:
+    os.makedirs(OUT, exist_ok=True)
+    write_config()
+    prune_output()
+    env = dict(os.environ)
+    node_bin = os.path.dirname(npx())
+    env["PATH"] = node_bin + os.pathsep + env.get("PATH", "")
+    with open(LOG, "ab") as log:
+        log.write(f"\n--- start {time.strftime('%Y-%m-%d %H:%M:%S')} v{VERSION} port {PORT}\n".encode())
+        log.flush()
+        subprocess.Popen(
+            [npx(), "-y", f"@playwright/mcp@{VERSION}", "--port", str(PORT), "--host", HOST,
+             "--headless", "--browser", "chromium", "--isolated",
+             "--output-dir", OUT, "--config", CONFIG],
+            stdin=subprocess.DEVNULL, stdout=log, stderr=log, cwd=STATE, env=env,
+            start_new_session=True,  # survives the hook and the session that started it
+        )
+
+
+def ensure() -> int:
+    if listening():
+        return 0
+    os.makedirs(STATE, exist_ok=True)
+    try:
+        os.mkdir(LOCK)
+        mine = True
+    except FileExistsError:
+        mine = False
+        try:  # a lock left by a crashed start
+            if time.time() - os.path.getmtime(LOCK) > START_WAIT_S + 15:
+                os.rmdir(LOCK)
+                os.mkdir(LOCK)
+                mine = True
+        except OSError:
+            pass
+    try:
+        if mine:
+            start()
+        deadline = time.time() + START_WAIT_S
+        while time.time() < deadline:
+            if listening():
+                return 0
+            time.sleep(0.25)
+        print(f"playwright-shared: server did not come up on {HOST}:{PORT}; see {LOG}", file=sys.stderr)
+        return 0  # never block a session or a tool call over this
+    finally:
+        if mine:
+            try:
+                os.rmdir(LOCK)
+            except OSError:
+                pass
+
+
+def ancestors() -> set[int]:
+    pids, pid = set(), os.getpid()
+    while pid > 1:
+        pids.add(pid)
+        out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        if not out:
+            break
+        pid = int(out)
+    return pids
+
+
+def other_claudes() -> list[int]:
+    out = subprocess.run(["pgrep", "-f", "[.]local/bin/claude"], capture_output=True, text=True).stdout
+    mine = ancestors()
+    return [int(p) for p in out.split() if int(p) not in mine]
+
+
+def stop() -> int:
+    pids = server_pids()
+    for pid in pids:
+        try:
+            pgid = os.getpgid(pid)
+            os.killpg(pgid, signal.SIGTERM)  # npx wrapper + server; Playwright closes its browser on SIGTERM
+        except (ProcessLookupError, PermissionError):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+    return 0
+
+
+def stop_if_last() -> int:
+    try:
+        data = json.load(sys.stdin)
+    except Exception:
+        data = {}
+    if data.get("reason") == "clear":
+        return 0
+    if other_claudes():
+        return 0
+    time.sleep(3)  # a session starting right now would have registered by then
+    if other_claudes():
+        return 0
+    return stop()
+
+
+def status() -> int:
+    pids = server_pids()
+    state = "up" if pids else "down"
+    print(f"playwright-shared {state} pid={','.join(map(str, pids)) or '-'} v{VERSION} {HOST}:{PORT} out={OUT}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    cmd = argv[1] if len(argv) > 1 else "status"
+    return {"ensure": ensure, "stop-if-last": stop_if_last, "stop": stop, "status": status}.get(
+        cmd, lambda: (print(__doc__), 2)[1])()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

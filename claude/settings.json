@@ -177,6 +177,27 @@
           }
         ],
         "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "command": "~/.claude/hooks/playwright-shared ensure",
+            "timeout": 60,
+            "type": "command"
+          }
+        ],
+        "matcher": "mcp__playwright__.*"
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "~/.claude/hooks/playwright-shared stop-if-last",
+            "timeout": 30,
+            "type": "command"
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -188,6 +209,16 @@
           }
         ],
         "matcher": "startup|resume|clear|compact"
+      },
+      {
+        "hooks": [
+          {
+            "command": "~/.claude/hooks/playwright-shared ensure",
+            "timeout": 60,
+            "type": "command"
+          }
+        ],
+        "matcher": "startup|resume"
       }
     ],
     "UserPromptSubmit": [
