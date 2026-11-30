@@ -278,6 +278,7 @@
   "skillOverrides": {
     "agent-email-inbox": "name-only",
     "agents-sdk": "off",
+    "browser-use": "name-only",
     "animate": "name-only",
     "animate-expo": "name-only",
     "animation-vocabulary": "name-only",
