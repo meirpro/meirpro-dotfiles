@@ -344,13 +344,17 @@ function ghmp() {
 	# 2. (--wait only) wait for PR-level CI to conclude before merging.
 	if (( wait_ci )); then
 		echo "→ waiting for CI on PR #$pr (--wait mode)"
+		# Wait until EVERY check has a conclusion, then judge them all.
+		# SKIPPED and NEUTRAL pass, as they do for GitHub's required checks.
+		# Until 2026-12-04 this stopped at the first concluded check and
+		# judged only the first one, so a skipped job beside a green one
+		# ("Ship preview: SKIPPED", hayom PR #316) refused the merge, and a
+		# red check listed second would have been merged over.
 		while :; do
-			local rollup
-			if rollup=$(gh pr view "$pr" --json statusCheckRollup --jq \
-				'[.statusCheckRollup[]? | .conclusion // ""] | join(",")' 2>/dev/null); then
-				if echo "$rollup" | grep -qE "SUCCESS|FAILURE|CANCELLED|TIMED_OUT"; then
-					break
-				fi
+			local pending
+			if pending=$(gh pr view "$pr" --json statusCheckRollup --jq \
+				'[.statusCheckRollup[]? | select((.conclusion // "") == "")] | length' 2>/dev/null); then
+				[[ "$pending" == "0" ]] && break
 			else
 				echo "  (gh API hiccup — retrying)" >&2
 			fi
@@ -358,7 +362,11 @@ function ghmp() {
 		done
 		local conclusion
 		conclusion=$(gh pr view "$pr" --json statusCheckRollup --jq \
-			'[.statusCheckRollup[]? | .conclusion] | first // "EMPTY"')
+			'[.statusCheckRollup[]? | .conclusion] as $c
+			 | if ($c | length) == 0 then "EMPTY"
+			   elif all($c[]; . == "SUCCESS" or . == "SKIPPED" or . == "NEUTRAL") then "SUCCESS"
+			   else ([$c[] | select(. != "SUCCESS" and . != "SKIPPED" and . != "NEUTRAL")] | first)
+			   end')
 		if [[ "$conclusion" != "SUCCESS" ]]; then
 			echo "✗ CI conclusion: $conclusion — refusing to merge." >&2
 			gh pr view "$pr" --json statusCheckRollup --jq \
