@@ -87,8 +87,27 @@ for label, s in [
     ("low-entropy filler", "sk-ant-" + "x" * 40),
     ("doc example key", "AKIA" + "IOSFODNN7EXAMPLE"),
     ("a var NAME", "DATABASE_URL is set; api_key= (empty)"),
+    # 2026-12-22: source code that READS a secret from the environment names it,
+    # it does not hold it. These were redacted, vaulted and put on the clipboard.
+    ("code: process.env", "const secret = process.env.ADMIN_SECRET;"),
+    ("code: process.env, short name", 'const secret = process.env.AUTH_SECRET ?? "";'),
+    ("code: process.env in an object", "{ password: process.env.SHOP_DB_PASSWORD, x: 1 }"),
+    ("code: process.env then a method", "const apiKey = process.env.RESEND_API_KEY.trim();"),
+    ("code: import.meta.env", "apiKey: import.meta.env.VITE_MAPS_API_KEY"),
+    ("code: worker env binding", "const secret = ctx.cloudflare.env.ADMIN_SECRET;"),
 ]:
     check(label, sp.find(s), [])
+    check(f"{label} (redact + extract agree)", (sp.redact(s)[0], sp.extract(s)), (s, []))
+
+print("secret_patterns — an env reference never shields a real value:")
+REAL = rnd(32)
+for label, s in [
+    ("real value on the next line", f"secret = process.env.ADMIN_SECRET\nclient_secret={REAL}"),
+    ("real fallback after ??", f"const x = process.env.ADMIN_SECRET ?? k; password = '{REAL}'"),
+    ("real value that only starts like one", f"secret=process.env.{REAL}-{rnd(8)}"),
+]:
+    check(label, bool(sp.find(s)), True)
+    check(f"{label}: gone after redact()", REAL not in sp.redact(s)[0], True)
 
 print("secret_patterns — never prints a value:")
 check("describe() masks", NEON not in sp.describe(NEON), True)

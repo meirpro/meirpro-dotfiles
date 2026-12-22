@@ -22,6 +22,12 @@ WHAT IS DELIBERATELY NOT FLAGGED
     `X-Amz-Credential=`): the ID is public and the URL is meant to be fetched.
   • A prefix glued to a word: `docs/kiosk-setup.md` is not an `sk-` key. Every
     prefix needs a non-alphanumeric character (or the start) in front of it.
+  • Code that READS a variable: `process.env.ADMIN_SECRET`, `import.meta.env.X`,
+    a Worker's `env.X`. It names the secret, it does not hold it. Until
+    2026-12-22 these were redacted out of source files, and the variable's name
+    was saved to the vault and copied over the user's clipboard. Only a value
+    that is ENTIRELY such a reference is skipped (_ENV_REF, fullmatch), and
+    only for the weak word-then-value rule: every prefix rule still applies.
 
 Measured before turning anything on (30 days of transcripts, 250,860 tool
 inputs): the 2026-11-28 pbcopy calls were the only real hits. The false
@@ -75,6 +81,10 @@ _PLACEHOLDER = re.compile(
     r"xxxx|\*\*\*\*|\.\.\.|<[^>]*>|\$\{|\$[A-Z_]{3,}|%[sd]|\{\{"
 )
 
+# The whole value is a reference to an environment variable, optionally with one
+# method call on the end (`process.env.X.trim`). UPPER_SNAKE names only.
+_ENV_REF = re.compile(r"=*(?:[A-Za-z_][A-Za-z0-9_]*\.)*env\.[A-Z][A-Z0-9_]*(?:\.[a-z][A-Za-z]*)?")
+
 _COMPILED = [(name, re.compile(rx)) for name, rx in _PREFIXED]
 
 
@@ -91,7 +101,7 @@ def entropy(s: str) -> float:
 
 
 def _real(value: str, min_entropy: float) -> bool:
-    if _PLACEHOLDER.search(value):
+    if _PLACEHOLDER.search(value) or _ENV_REF.fullmatch(value):
         return False
     return entropy(value) >= min_entropy
 
@@ -185,6 +195,8 @@ def redact(text: str) -> tuple[str, list[Hit]]:
     def sub(m: re.Match[str], kind: str, min_entropy: float) -> str:
         v = m.group("v")
         if _PLACEHOLDER.search(m.group(0)) or (kind != "private-key-block" and entropy(v) < min_entropy):
+            return m.group(0)
+        if kind == "secret-assignment" and _ENV_REF.fullmatch(v):
             return m.group(0)
         s, e = m.span("v")
         base = m.start()
