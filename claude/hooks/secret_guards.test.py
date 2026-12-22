@@ -141,6 +141,7 @@ for label, cmd in [
     ("sed -i one file", "sed -i '' 's/a/b/' src/app.ts"),
     ("perl -pi -e", "perl -pi -e 's/a/b/' README.md"),
     ("chained after cd", "cd ~/x && printf 'a' > b.txt"),
+    ("echo into a log-named script", "echo 'x' > catalog.ts"),
 ]:
     check(label, decision("Bash", {"command": cmd}), "deny")
 
@@ -160,6 +161,10 @@ for label, cmd in [
     ("cmd | tee log", "npm test 2>&1 | tee /tmp/test.log"),
     ("explicit escape", "printf 'x' > /tmp/fifo  # allow-shell-write: writing to a fifo"),
     ("pbcopy", "printf '%s' 'hello' | pbcopy"),
+    # narrowed 2026-12-22 (Meir: "Narrow the hook"): a line into a .log file is a log, not authored content
+    ("echo exit code into a log", 'echo "EXIT:$?" >> out/gate.log'),
+    ("printf into a log in a subshell", "(printf 'run %s\\n' x) > /tmp/run.log"),
+    ("heredoc into a log", "cat > run.log <<'EOF'\nstarted\nEOF"),
 ]:
     check(label, decision("Bash", {"command": cmd}), "allow")
 
@@ -207,7 +212,7 @@ check("clean prompt silent", run("guard_prompt.py", {"prompt": "rotate the DB pa
 print("guard_tool_input D — review date and log:")
 import guard_tool_input as gti  # noqa: E402
 check("no review note before the date", gti.review_note("2026-12-01"), "")
-check("review note after the date", "guard_report.py" in gti.review_note("2027-01-05"), True)
+check("review note after the date", "guard_report.py" in gti.review_note("2027-03-01"), True)
 log = [json.loads(x) for x in open(ENV["CLAUDE_GUARD_LOG"])]
 check("shell-write refusals logged", any(r["check"] == "shell-write" and r.get("ext") == ".md" for r in log), True)
 check("log never holds a command or value", all(NEON not in json.dumps(r) and "MEMORY" not in json.dumps(r) for r in log), True)

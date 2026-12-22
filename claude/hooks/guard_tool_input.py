@@ -154,6 +154,7 @@ ALLOW_SHELL_WRITE = re.compile(r"#\s*allow-shell-write:\s*\S")
 SEPARATORS = {";", "&&", "||", "|", "&", "|&", "\n"}
 PREFIX_WORDS = {"sudo", "env", "command", "nohup", "time", "then", "do", "else", "!", "{", "("}
 AUTHORED_CMDS = {"echo", "printf"}
+LOG_TARGET = re.compile(r"\.log\)*$")
 HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
@@ -229,6 +230,9 @@ def check_shell_write(cmd: str) -> str | None:
             file_targets = [t for t in targets if is_file_target(t)]
 
             authored = cmdword in AUTHORED_CMDS or (cmdword == "cat" and authored_stdin)
+            # A line into a .log file is a log, not authored content (narrowed 2026-12-22, Meir: "Narrow the hook";
+            # 145 of 491 refusals in 30 days were `echo … > x.log`).
+            file_targets = [t for t in file_targets if not LOG_TARGET.search(t)]
             if authored and file_targets:
                 return shell_write_msg(f"{cmdword} … > {file_targets[0]}", file_targets[0])
             if cmdword == "tee" and authored_stdin:
@@ -256,7 +260,7 @@ def check_shell_write(cmd: str) -> str | None:
 # friction pays is decided by measuring, not by remembering to: every refusal
 # is logged (guard_log.py), and after REVIEW_AFTER the refusal itself tells
 # the agent to raise the review with the user. Move the date when reviewed.
-REVIEW_AFTER = "2026-12-20"
+REVIEW_AFTER = "2027-02-22"  # reviewed 2026-12-22: narrowed to let .log writes through
 
 
 def review_note(today: str | None = None) -> str:
