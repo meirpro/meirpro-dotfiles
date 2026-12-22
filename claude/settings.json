@@ -187,6 +187,15 @@
           }
         ],
         "matcher": "mcp__playwright__.*"
+      },
+      {
+        "hooks": [
+          {
+            "command": "python3 -I ~/.claude/hooks/gmail_clean_links.py",
+            "type": "command"
+          }
+        ],
+        "matcher": "mcp__.*__(send_message|reply|create_draft|update_draft|forward)"
       }
     ],
     "SessionEnd": [
