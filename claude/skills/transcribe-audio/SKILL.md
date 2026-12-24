@@ -70,6 +70,10 @@ set the Hebrew model was tested with.)
 
 ## Handling the output
 
+- **Voice notes that mix Hebrew and English: the ivrit model with `--language hebrew`.** On five WhatsApp
+  notes that switch language mid-sentence (2026-12-24), the stock model on auto-detect got stuck repeating
+  one phrase. The ivrit fine-tune (path in Quick Start) with `--language hebrew` wrote the Hebrew in Hebrew
+  and left the English words in English. Try it first for any note from a Hebrew speaker.
 - **A forced `--language` TRANSLATES foreign words instead of transcribing them.** Observed 2026-10-26 checking a
   French-accented robot's lines: with `language=english`, "Très cool!" came back as "Very cool!" every time, so two
   good takes were re-recorded for nothing. Before calling a mixed-language take wrong, transcribe it again with the
