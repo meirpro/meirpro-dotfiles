@@ -70,6 +70,19 @@ set the Hebrew model was tested with.)
 
 ## Handling the output
 
+- **Long recordings (10+ minutes, with silences): find the speech first, transcribe only that, in batches.**
+  A 28-minute meeting (2026-12-24) had minutes of silence, and every pass over the whole file filled them with
+  the same phrase repeated ("תודה רבה…"). Cutting by level in the voice band, joining across gaps up to 1.2 s
+  into windows of 26 s at most, and running `model.generate` on 8 windows at a time took 28 s per pass and
+  invented almost nothing. Two or three passes with different clean-ups then show which words are certain;
+  re-listen to the rest in 8-20 s windows, normal and at 0.82 speed.
+- **transformers 5.19 on the Mac's GPU, two traps.** Sequential long-form decoding (`temperature` ladder, or
+  audio over 30 s in one call), and any call that returns a dict, fails with `'EncoderDecoderCache' object has
+  no attribute 'layers'`: cut the windows yourself. And `return_token_timestamps` on a batch of 8 keeps every
+  attention map: it grew to 69 GB and filled the disk with swap. Use the segment times instead.
+- **Who is speaking, offline, with no speaker model:** average Whisper encoder layers 4, 10 and 16 over 2 s
+  windows and fit a small logistic regression on labelled voice notes of each person. It was over 99% right on
+  notes it hadn't heard, and it carried over to a room recording. Loudness alone would have misled.
 - **Voice notes that mix Hebrew and English: the ivrit model with `--language hebrew`.** On five WhatsApp
   notes that switch language mid-sentence (2026-12-24), the stock model on auto-detect got stuck repeating
   one phrase. The ivrit fine-tune (path in Quick Start) with `--language hebrew` wrote the Hebrew in Hebrew
