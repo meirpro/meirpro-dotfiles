@@ -88,6 +88,64 @@ _ENV_REF = re.compile(r"=*(?:[A-Za-z_][A-Za-z0-9_]*\.)*env\.[A-Z][A-Z0-9_]*(?:\.
 _COMPILED = [(name, re.compile(rx)) for name, rx in _PREFIXED]
 
 
+# A LOGIN SENT AS CHAT LINES: an email alone on one line, a password alone on a
+# line next to it. No prefix, no `password=` label, and far under 20 characters,
+# so nothing above can see it.
+#
+# INCIDENT (2026-12-26): an agent read a chat export with sqlite3; two logins
+# typed that way reached the model and the transcript.
+#
+# The position is the evidence, so it is strict: both must fill their whole cell
+# (a line, or the same `|` column of a nearby row), at most _LOGIN_REACH lines
+# apart. NOT flagged, on purpose:
+#   • an id in ANOTHER column of a row that has an email (a customer table);
+#   • a column with more than _LOGIN_MAX_EMAILS emails (a list of people);
+#   • hashes, dates, versions, file names, `x=y`, and chat ids (`1234567@lid`);
+#   • a password on the SAME line as its email, or inside a JSON string with
+#     escaped newlines: not covered, no incident yet.
+# Measured on 30 days of transcripts (951 files, 469,811 tool inputs and
+# results): the two real passwords, plus 4 `…@…` ids that _LOGIN_NOT excludes.
+_LOGIN_REACH = 2
+_LOGIN_MAX_EMAILS = 5
+_LOGIN_EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+")
+_LOGIN_PASSWORD = re.compile(
+    r"(?=[^a-z]*[a-z])(?=\D*\d)(?=.*[A-Z!@#$%^&*?+=])[^\s|,;:/\\<>(){}\[\]\"'`]{8,40}"
+)
+_LOGIN_NOT = re.compile(
+    r"(?i)[0-9a-f\-]{8,40}|v?\d+(?:\.\d+)+\S*|\d{4}-\d\d-\d\d\S*|[\w\-]+\.[a-z]{2,5}"
+    r"|[a-z_]\w*=.*|\d{6,}@\w+|.+@.+\.[a-z]{2,}"
+)
+
+
+def login_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of every password that sits alone beside a lone email."""
+    if "@" not in text:
+        return []
+    rows: list[list[tuple[int, int, str]]] = []  # per line: (column, start, cell)
+    emails: list[tuple[int, int]] = []  # (line, column)
+    pos = 0
+    for i, line in enumerate(text.split("\n")):
+        row, at = [], pos
+        for col, cell in enumerate(line.split("|")):
+            s = cell.strip()
+            if s:
+                row.append((col, at + cell.index(s), s))
+                if _LOGIN_EMAIL.fullmatch(s):
+                    emails.append((i, col))
+            at += len(cell) + 1
+        rows.append(row)
+        pos += len(line) + 1
+    out: set[tuple[int, int]] = set()
+    for i, col in emails:
+        if sum(1 for _, c in emails if c == col) > _LOGIN_MAX_EMAILS:
+            continue
+        for row in rows[max(0, i - _LOGIN_REACH) : i + _LOGIN_REACH + 1]:
+            for c, start, s in row:
+                if c == col and _LOGIN_PASSWORD.fullmatch(s) and not _LOGIN_NOT.fullmatch(s) and not _PLACEHOLDER.search(s):
+                    out.add((start, start + len(s)))
+    return sorted(out)
+
+
 class Hit(NamedTuple):
     kind: str
     masked: str
@@ -132,8 +190,10 @@ def find(text: str, limit: int = 5) -> list[Hit]:
         if _real(v, 3.8) and not v.isalpha():
             hits.append(Hit("secret-assignment", describe(v)))
             if len(hits) >= limit:
-                break
-    return hits
+                return hits
+    # Length only: 4 characters of a short human password are half of it.
+    hits.extend(Hit("login-password", f"({e - s} chars)") for s, e in login_spans(text))
+    return hits[:limit]
 
 
 class Secret(NamedTuple):
@@ -181,6 +241,7 @@ def extract(text: str) -> list[Secret]:
         v = m.group("v")
         if _real(v, 3.8) and not v.isalpha():
             out.append(Secret("secret-assignment", v, describe(v)))
+    out.extend(Secret("login-password", text[s:e], f"chat password ({e - s} chars)") for s, e in login_spans(text))
     seen: set[str] = set()
     return [s for s in out if not (s.value in seen or seen.add(s.value))]
 
@@ -191,6 +252,8 @@ def redact(text: str) -> tuple[str, list[Hit]]:
     if not hits:
         return text, hits
     out = text
+    for s, e in reversed(login_spans(text)):  # from the end, so offsets stay valid
+        out = out[:s] + "[REDACTED login-password]" + out[e:]
 
     def sub(m: re.Match[str], kind: str, min_entropy: float) -> str:
         v = m.group("v")

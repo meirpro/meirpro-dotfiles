@@ -109,6 +109,36 @@ for label, s in [
     check(label, bool(sp.find(s)), True)
     check(f"{label}: gone after redact()", REAL not in sp.redact(s)[0], True)
 
+# 2026-12-26: a login typed into a chat as two bare lines (no label, ~10 chars).
+print("secret_patterns — a login sent as chat lines:")
+PW = "Q" + rnd(5, "bcdghjkm") + rnd(4, string.digits)
+WHO = "someone@mail.org"
+CHAT = "12 | 2026-01-02 10:00:00 | Ann | 0 | {} |  | \n13 | 2026-01-02 10:00:20 | Ann | 0 | {} |  | "
+for label, s in [
+    ("email, then password", CHAT.format(WHO, PW + "$")),
+    ("password, then email", CHAT.format(PW, WHO)),
+    ("plain lines", f"here you go\n{WHO}\n{PW}\nthanks"),
+    ("one message between them", f"{WHO}\nand the password\n{PW}"),
+]:
+    check(label, [h.kind for h in sp.find(s)], ["login-password"])
+    red = sp.redact(s)[0]
+    check(f"{label}: password gone, email kept", (PW not in red, WHO in red), (True, True))
+    check(f"{label}: a second pass changes nothing", sp.redact(red)[0], red)
+    check(f"{label}: no part of it in the label", PW[:4] in json.dumps([sp.find(s), [x.label for x in sp.extract(s)]]), False)
+for label, s in [
+    ("id in another column of a customer table", f"1 | {WHO} | {PW}\n2 | other@mail.org | {PW}"),
+    ("a list of people", "\n".join(f"p{i}@mail.org\n{PW}" for i in range(6))),
+    ("no email nearby", f"{PW}\nhello"),
+    ("email too far away", f"{WHO}\na\nb\n{PW}"),
+    ("git log: email then hash", f"{WHO}\n{rnd(40, '0123456789abcdef')}"),
+    ("chat member id", f"{WHO}\n{rnd(15, string.digits)}@lid"),
+    ("date, version, file name", f"{WHO}\n2026-01-02T10:00:00Z\n{WHO}\n1.2.3-Beta4\n{WHO}\nReport2026.pdf"),
+    ("ordinary words", f"{WHO}\nThanks, see you at 10"),
+]:
+    check(f"not flagged: {label}", (sp.find(s), sp.redact(s)[0], sp.extract(s)), ([], s, []))
+out = run("guard_tool_output.py", {"tool_name": "Bash", "tool_response": {"stdout": CHAT.format(WHO, PW), "stderr": ""}})
+check("end to end: Bash output redacted", "updatedToolOutput" in json.dumps(out) and PW not in json.dumps(out), True)
+
 print("secret_patterns — never prints a value:")
 check("describe() masks", NEON not in sp.describe(NEON), True)
 check("redact() removes", NEON not in sp.redact(PG_URL)[0], True)
