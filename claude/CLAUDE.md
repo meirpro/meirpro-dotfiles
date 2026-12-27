@@ -108,6 +108,11 @@ The wrapper catches the above. These have no safety net:
   Only a check you genuinely cannot run yet (it needs my go, a device in hand,
   or a step that has not happened) may be named as pending — and then say
   why.
+- **Information gathering: do it right away, without telling me first.** Never
+  write "we haven't opened it" or "we don't know" about something you could
+  look up now. Give me the answer, or say what you tried and what blocked it.
+  Stated by the user 2026-12-27 ("i never want this type of answer. if its
+  info gathering. i want it done right away without needing to tell you").
 
 ## Regression Ratchet
 
