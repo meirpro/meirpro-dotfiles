@@ -339,10 +339,12 @@ for every file: memory, CLAUDE.md, scratchpad scripts, commit-message files.
 Write/Edit show a diff, fire the format/lint hooks and keep content off the
 command line. Capturing command OUTPUT (`gh api … > out.json`,
 `cmd > run.log 2>&1`) and bulk edits (`find -exec`, `xargs`, a glob) are
-fine. A genuine exception carries `# allow-shell-write: <reason>` inline.
+fine, and so are a line into a `.log` file and a process's own state
+(`echo $! > job.pid`, `echo $? > t.exit`). A genuine exception carries
+`# allow-shell-write: <reason>` inline.
 
-**Under review until 2026-12-20** (it refuses ~1 in 15 past Bash calls).
-Every guard firing is logged without commands or values
+**Reviewed 2026-12-22 and 2026-12-27; next review 2027-02-22.** Every guard
+firing is logged without commands or values
 (`~/.claude/state/guard-log.jsonl`). After that date the refusal itself says
 the review is due: tell the user and run
 `python3 ~/.claude/hooks/guard_report.py`, so they can decide to keep,

@@ -191,6 +191,8 @@ for label, cmd in [
     ("perl -pi -e", "perl -pi -e 's/a/b/' README.md"),
     ("chained after cd", "cd ~/x && printf 'a' > b.txt"),
     ("echo into a log-named script", "echo 'x' > catalog.ts"),
+    ("text beside an expansion is still authored", 'echo "export A=$B" > env.sh'),
+    ("a variable into a code file is still a code write", "echo $BODY > src/app.ts"),
 ]:
     check(label, decision("Bash", {"command": cmd}), "deny")
 
@@ -214,6 +216,10 @@ for label, cmd in [
     ("echo exit code into a log", 'echo "EXIT:$?" >> out/gate.log'),
     ("printf into a log in a subshell", "(printf 'run %s\\n' x) > /tmp/run.log"),
     ("heredoc into a log", "cat > run.log <<'EOF'\nstarted\nEOF"),
+    # narrowed 2026-12-27 (Meir: "do the review then"): a process's own state, only $! / $? / $$, into a state file
+    ("background pid", "sleep 30 & echo $! > /tmp/job.pid"),
+    ("exit code in a subshell", "(npm test; echo $? > /tmp/t.exit)"),
+    ("quoted exit code", 'npm run gate; echo "$?" > out/gate.rc'),
 ]:
     check(label, decision("Bash", {"command": cmd}), "allow")
 
