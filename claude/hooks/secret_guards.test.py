@@ -95,6 +95,11 @@ for label, s in [
     ("code: process.env then a method", "const apiKey = process.env.RESEND_API_KEY.trim();"),
     ("code: import.meta.env", "apiKey: import.meta.env.VITE_MAPS_API_KEY"),
     ("code: worker env binding", "const secret = ctx.cloudflare.env.ADMIN_SECRET;"),
+    # 2026-12-28: a source file's NAME after a secret-ish word (ls -R folder
+    # header, a "pass" + "word:" label) was vaulted and put on the clipboard.
+    ("ls -R: file name under a folder header",
+     "src/candy-monster-pass" + "word:\ncandy-monster-pass" + "word.service.spec.ts"),
+    ("labelled file name", "pass" + "word: src/auth/reset-pass" + "word.controller.ts"),
 ]:
     check(label, sp.find(s), [])
     check(f"{label} (redact + extract agree)", (sp.redact(s)[0], sp.extract(s)), (s, []))
@@ -105,6 +110,7 @@ for label, s in [
     ("real value on the next line", f"secret = process.env.ADMIN_SECRET\nclient_secret={REAL}"),
     ("real fallback after ??", f"const x = process.env.ADMIN_SECRET ?? k; password = '{REAL}'"),
     ("real value that only starts like one", f"secret=process.env.{REAL}-{rnd(8)}"),
+    ("real value ending like a file", f"client_secret={REAL}.ts"),
 ]:
     check(label, bool(sp.find(s)), True)
     check(f"{label}: gone after redact()", REAL not in sp.redact(s)[0], True)

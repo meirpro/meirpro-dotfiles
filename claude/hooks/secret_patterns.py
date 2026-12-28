@@ -85,6 +85,16 @@ _PLACEHOLDER = re.compile(
 # method call on the end (`process.env.X.trim`). UPPER_SNAKE names only.
 _ENV_REF = re.compile(r"=*(?:[A-Za-z_][A-Za-z0-9_]*\.)*env\.[A-Z][A-Z0-9_]*(?:\.[a-z][A-Za-z]*)?")
 
+# The whole value is a source file's name: lowercase, ending in a code or text
+# extension. 2026-12-28: `ls -R` printed a folder named `…-password:` with
+# `candy-monster-password.service.spec.ts` on the next line, and that file name
+# was redacted, vaulted and put on the clipboard as a 38-character "password".
+# A generated secret has capitals or no extension, so it never fully matches.
+_FILE_NAME = re.compile(
+    r"[a-z0-9_\-./]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|json|md|ya?ml|sql|sh|kt|java|go|rs|rb|"
+    r"css|scss|html|txt|log|lock|toml|xml|swift|dart|vue|svelte)"
+)
+
 _COMPILED = [(name, re.compile(rx)) for name, rx in _PREFIXED]
 
 
@@ -159,7 +169,7 @@ def entropy(s: str) -> float:
 
 
 def _real(value: str, min_entropy: float) -> bool:
-    if _PLACEHOLDER.search(value) or _ENV_REF.fullmatch(value):
+    if _PLACEHOLDER.search(value) or _ENV_REF.fullmatch(value) or _FILE_NAME.fullmatch(value):
         return False
     return entropy(value) >= min_entropy
 
@@ -259,7 +269,7 @@ def redact(text: str) -> tuple[str, list[Hit]]:
         v = m.group("v")
         if _PLACEHOLDER.search(m.group(0)) or (kind != "private-key-block" and entropy(v) < min_entropy):
             return m.group(0)
-        if kind == "secret-assignment" and _ENV_REF.fullmatch(v):
+        if kind == "secret-assignment" and (_ENV_REF.fullmatch(v) or _FILE_NAME.fullmatch(v)):
             return m.group(0)
         s, e = m.span("v")
         base = m.start()
