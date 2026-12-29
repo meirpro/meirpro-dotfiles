@@ -327,6 +327,7 @@
     "sandbox-sdk": "off",
     "sandbox-stable": "name-only",
     "transcribe-audio": "name-only",
+    "treg": "name-only",
     "turnstile-spin": "off",
     "web-perf": "off",
     "workers-best-practices": "off",
