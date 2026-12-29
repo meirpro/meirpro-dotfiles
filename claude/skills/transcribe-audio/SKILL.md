@@ -91,6 +91,10 @@ set the Hebrew model was tested with.)
   French-accented robot's lines: with `language=english`, "Très cool!" came back as "Very cool!" every time, so two
   good takes were re-recorded for nothing. Before calling a mixed-language take wrong, transcribe it again with the
   other language (`french`): it came back "Très cool!". Same risk for any loanword phrase (voilà, mon ami).
+- **One phrase or one letter repeated to the end ("I don't know, I don't know…", "codifyyyyy") means the language
+  switched there.** On mixed notes (2026-12-29) an English pass looped exactly where the Hebrew began, and the ivrit
+  model once did the same where English began. Cut that stretch into 10-14 s pieces and run the ivrit model on each:
+  the lost half came back whole. Load the model once for all the notes (seven notes, about 10 s each time).
 - **Spoken numbers are unreliable.** Whisper garbles digits routinely
   ("335" ↔ "339", "1,005" ↔ "1,017"). Flag every number in a transcript as
   needing confirmation by ear before anyone acts on it.
