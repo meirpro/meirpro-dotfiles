@@ -156,6 +156,25 @@ def login_spans(text: str) -> list[tuple[int, int]]:
     return sorted(out)
 
 
+# A private key WITH its body: header, base64 lines, and the END line when it is
+# there. Line breaks may be real or written as \n (a service-account JSON).
+#
+# 2026-12-29: redact() used to mask only the BEGIN line, so a printed key file
+# left the whole key readable in the transcript. Found before it happened, while
+# building a tool around such a file.
+_NL = r"(?:\\+[nr]|\s)"
+_KEY_BLOCK = re.compile(
+    r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"
+    r"(?:[A-Za-z0-9+/=\s\\:,\-]{0,20000}?-----END (?:[A-Z]+ )?PRIVATE KEY-----"
+    rf"|(?:{_NL}+[A-Za-z0-9+/=]{{16,}})+)"
+)
+
+
+def holds_private_key(text: str) -> bool:
+    """True for a real key body, not for prose or code that names the header."""
+    return any(len(m.group(0)) > 200 for m in _KEY_BLOCK.finditer(text))
+
+
 class Hit(NamedTuple):
     kind: str
     masked: str
@@ -219,8 +238,8 @@ def extract(text: str) -> list[Secret]:
     """The real values behind find(), for the vault (secret_vault.py) and the
     clipboard. A connection URL is returned WHOLE (scheme to the end of its
     query), because the URL is what gets pasted; its password is not returned
-    a second time. A private-key header is not returned: the header alone is
-    useless and the body is not matched."""
+    a second time. A private key is not returned: it already lives in a file, and
+    nobody pastes one."""
     out: list[Secret] = []
     if not text:
         return out
@@ -264,6 +283,7 @@ def redact(text: str) -> tuple[str, list[Hit]]:
     out = text
     for s, e in reversed(login_spans(text)):  # from the end, so offsets stay valid
         out = out[:s] + "[REDACTED login-password]" + out[e:]
+    out = _KEY_BLOCK.sub("[REDACTED private-key-block]", out)
 
     def sub(m: re.Match[str], kind: str, min_entropy: float) -> str:
         v = m.group("v")

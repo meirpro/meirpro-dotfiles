@@ -229,6 +229,40 @@ for label, cmd in [
 ]:
     check(label, decision("Bash", {"command": cmd}), "allow")
 
+# 2026-12-29: only the BEGIN line was masked, so a printed service-account file
+# left the whole key in the transcript, and nothing refused `cat` or Read on it.
+print("private key files:")
+KEY_LINES = [rnd(64) for _ in range(24)]
+PEM = PRIVATE + "\n" + "\n".join(KEY_LINES) + "\n" + PRIVATE.replace("BEGIN", "END") + "\n"
+SA_JSON = json.dumps({"type": "service_account", "project_id": "p", "private_key": PEM, "client_email": "a@b.iam"}, indent=2)
+for label, text in [("pem", PEM), ("service account json", SA_JSON), ("cut off half way", PEM[: len(PEM) // 2])]:
+    red = sp.redact("before\n" + text + "\nafter")[0]
+    check(f"{label}: no line of the key survives redact()", sum(x in red for x in KEY_LINES), 0)
+    check(f"{label}: text around it does", red.startswith("before\n") and red.endswith("\nafter"), True)
+check("json keeps its other fields", "a@b.iam" in sp.redact(SA_JSON)[0], True)
+check("a mention of the header alone changes nothing after it",
+      sp.redact(PRIVATE + " is how the file starts, see docs")[0].endswith(" is how the file starts, see docs"), True)
+
+KEYFILE, PLAINFILE = os.path.join(SCRATCH, "sa key.json"), os.path.join(SCRATCH, "plain.json")
+NOTES = os.path.join(SCRATCH, "notes.md")
+for path, text in [(KEYFILE, SA_JSON), (PLAINFILE, '{"a": 1}'), (NOTES, f"The file starts with {PRIVATE} and then the key.")]:
+    with open(path, "w") as fh:
+        fh.write(text)
+Q = f"'{KEYFILE}'"
+check("Read of a key file", decision("Read", {"file_path": KEYFILE}), "deny")
+check("Grep in a key file", decision("Grep", {"pattern": "client", "path": KEYFILE}), "deny")
+for cmd in [f"cat {Q}", f"head -3 {Q}", f"cd /tmp && jq . {Q}", f"python3 -m json.tool {Q}", f"grep private {Q}",
+            f"cat < {Q}", f"base64 -i {Q} | head -c 90", f"sed -n 5,9p {Q}", f"cd '{SCRATCH}' && cat 'sa key.json'",
+            f"echo hi; (cat {Q})", f"cat {Q} | tr -d x"]:
+    check("deny:  " + cmd.replace(KEYFILE, "KEY"), decision("Bash", {"command": cmd}), "deny")
+for cmd in [f"pbcopy < {Q}", f"jq -r .client_email {Q}", f"jq 'keys' {Q}", f"stat -f %Sp {Q}", f"cp {Q} /tmp/x", f"wc -c {Q}",
+            f"grep -c private {Q}", f"npx wrangler secret put GOOGLE_KEY < {Q}", f"cat '{PLAINFILE}'", f"cat '{NOTES}'",
+            f"python3 -c \"import json;d=json.load(open({Q}));print(d.get('type'), bool(d.get('private_key')))\"",
+            f"base64 -i {Q} | pbcopy", f"cat {Q} | vercel env add GOOGLE_KEY production", f"echo {Q}",
+            f"python3 send.py --key {Q} | head -5"]:
+    check("allow: " + cmd.replace(KEYFILE, "KEY").replace(SCRATCH, ""), decision("Bash", {"command": cmd}), "allow")
+check("Read of a doc that mentions the header", decision("Read", {"file_path": NOTES}), "allow")
+
 print("guard_tool_output — redacts, keeps shape:")
 out = run("guard_tool_output.py", {"tool_name": "mcp__Neon__create_postgres_role",
                                    "tool_response": [{"type": "text", "text": json.dumps({"password": NEON, "uri": PG_URL})}]})

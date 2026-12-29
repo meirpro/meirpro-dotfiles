@@ -25,6 +25,11 @@ Prose did not hold, so each of those is now a refusal:
   E. THE VAULT — a Read of, or a displaying shell command on, a file in
      ~/.claude/state/secrets (secret_vault.py) is denied. `pbcopy < file` and
      a script that reads it are fine: nothing is shown.
+  F. PRIVATE KEY FILES (2026-12-29) — a Read of, or a displaying shell command
+     on, any file that HOLDS a private key (service-account JSON, PEM, ssh key)
+     is denied. It looks at the content, so no path has to be listed here.
+     Scripts that load the file, `cmd < file`, and pipes that end in pbcopy or a
+     secret store are fine.
   C. BROWSER JS THAT DECRYPTS — page scripts asking a secrets API for
      decrypted values are denied. Reading names is enough; ask the user.
   D. SHELL WRITES OF AUTHORED TEXT — `echo/printf … > f`, `cat <<EOF > f`,
@@ -125,6 +130,82 @@ def check_vault(tool: str, ti: dict) -> str | None:
             "user@host."
         )
     return None
+
+
+# ── F ────────────────────────────────────────────────────────────────────────
+KEY_FILE_MAX = 65536
+SHOWS_CONTENT = set(
+    "cat head tail less more bat nl xxd od hexdump strings grep egrep fgrep rg awk gawk sed gsed cut tr "
+    "base64 jq column sort uniq fold rev tac paste diff".split()
+)
+# Ends of a pipe that swallow what they are given.
+SWALLOWS = re.compile(r"^(?:pbcopy|wc|shasum|sha256sum|md5|openssl)\b|\b(?:secret (?:put|set|bulk)|env add)\b")
+QUIET_GREP = re.compile(r"^-[a-zA-Z]*[qcl]")
+SAFE_JQ = re.compile(r"^(?:keys|\.(?:type|project_id|client_email|client_id|private_key_id|token_uri))$")
+
+
+def is_key_file(path: str, base: str) -> bool:
+    path = os.path.join(base or "/", os.path.expandvars(os.path.expanduser(path)))
+    try:
+        if not os.path.isfile(path):
+            return False
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return secret_patterns.holds_private_key(fh.read(KEY_FILE_MAX))
+    except (OSError, ValueError):
+        return False
+
+
+def shows_key(cmd: str, base: str) -> str | None:
+    """The key file a command would print, or None."""
+    for line in strip_heredoc_bodies(cmd).split("\n"):
+        pipeline: list[list[str]] = [[]]
+        for tok in [*(tokens(line) or []), ";"]:
+            if tok in ("|", "|&"):
+                pipeline.append([])
+            elif tok not in SEPARATORS:
+                pipeline[-1].append(tok)
+            else:
+                swallowed = len(pipeline) > 1 and SWALLOWS.search(" ".join(pipeline[-1]))
+                for seg in pipeline:
+                    words = [w.lstrip("(") for w in seg]
+                    while words and (words[0] in PREFIX_WORDS or re.match(r"^[A-Za-z_]\w*=", words[0])):
+                        words = words[1:]
+                    if not words:
+                        continue
+                    name, rest = os.path.basename(words[0]), words[1:]
+                    if name == "cd" and rest:
+                        base = os.path.join(base, os.path.expandvars(os.path.expanduser(rest[0])))
+                    shows = name in SHOWS_CONTENT or (name.startswith("python") and rest[:2] == ["-m", "json.tool"])
+                    if (
+                        not shows
+                        or swallowed
+                        or (name.endswith("grep") and any(QUIET_GREP.match(w) for w in rest))
+                        or (name == "jq" and any(SAFE_JQ.match(w) for w in rest))
+                    ):
+                        continue
+                    for word in rest:
+                        if is_key_file(word.rstrip(")"), base):
+                            return word
+                pipeline = [[]]
+    return None
+
+
+def check_key_file(tool: str, ti: dict, cwd: str) -> str | None:
+    if tool in ("Read", "Grep"):
+        path = str(ti.get("file_path") or ti.get("path") or "")
+        path = path if path and is_key_file(path, cwd) else ""
+    elif tool == "Bash":
+        path = shows_key(str(ti.get("command") or ""), cwd)
+    else:
+        return None
+    if not path:
+        return None
+    return (
+        f"BLOCKED — {path} holds a private key, and this would print it into the transcript.\n"
+        "Which key it is: `jq -r .client_email <file>` (also .client_id, .project_id, .type, or `jq keys`).\n"
+        "Moving it: `cp`, `pbcopy < <file>`, or `<command> < <file>`. Using it: a script that loads the file and "
+        "prints only results."
+    )
 
 
 # ── C ────────────────────────────────────────────────────────────────────────
@@ -315,6 +396,7 @@ def main() -> int:
     reason, check = None, ""
     for name, fn in (("credential-in-input", lambda: check_credentials(tool, ti)),
                      ("vault-display", lambda: check_vault(tool, ti)),
+                     ("key-file-display", lambda: check_key_file(tool, ti, str(data.get("cwd") or ""))),
                      ("browser-decrypt", lambda: check_browser(tool, ti))):
         reason = fn()
         if reason:
