@@ -21,6 +21,8 @@ $PY ~/.claude/skills/transcribe-audio/scripts/transcribe_audio.py "/path/to/audi
 # HEBREW: use the ivrit.ai fine-tune, already on disk — far better than stock:
 $PY ~/.claude/skills/transcribe-audio/scripts/transcribe_audio.py "/path/to/audio.m4a" \
   --language hebrew --model $HOME/.local/share/hebrew-stt/models/ivrit-whisper-large-v3-turbo
+# HEBREW AND ENGLISH MIXED: two models side by side, several notes at once (~8x real time):
+$PY ~/.claude/skills/transcribe-audio/scripts/transcribe_mixed.py note1.opus note2.opus
 ```
 
 The interpreter matters: the script needs `torch` + `transformers` +
@@ -58,6 +60,10 @@ set the Hebrew model was tested with.)
   2026-11-02 before the default pointed here). English WhatsApp video:
   `ffmpeg -i in.mp4 -vn -ac 1 -ar 16000 audio.wav` first, then transcribe.
 
+- `~/.local/share/hebrew-stt/models/distil-large-v3.5` — `distil-whisper/distil-large-v3.5` (MIT), 3 GB,
+  English ONLY. For the English half of mixed notes (`transcribe_mixed.py`); not a replacement for the stock model
+  on plain English until compared. Fetched with the curl recipe below, 2026-12-29.
+
 ## Environment discovery — don't repeat these dead ends
 
 - `pip list | grep whisper` finding nothing does NOT mean Whisper is
@@ -83,10 +89,21 @@ set the Hebrew model was tested with.)
 - **Who is speaking, offline, with no speaker model:** average Whisper encoder layers 4, 10 and 16 over 2 s
   windows and fit a small logistic regression on labelled voice notes of each person. It was over 99% right on
   notes it hadn't heard, and it carried over to a room recording. Loudness alone would have misled.
-- **Voice notes that mix Hebrew and English: the ivrit model with `--language hebrew`.** On five WhatsApp
-  notes that switch language mid-sentence (2026-12-24), the stock model on auto-detect got stuck repeating
-  one phrase. The ivrit fine-tune (path in Quick Start) with `--language hebrew` wrote the Hebrew in Hebrew
-  and left the English words in English. Try it first for any note from a Hebrew speaker.
+- **Voice notes that mix Hebrew and English: `transcribe_mixed.py`, then merge by hand.** No one model hears both
+  well. Compared 2026-12-29 on two notes that switch mid-sentence:
+
+  | Model | Hebrew | English |
+  |---|---|---|
+  | ivrit, `hebrew` | right, but for slang | loose words usually kept; whole sentences garbled into Hebrew letters or skipped |
+  | distil-large-v3.5, English only | **invented** English, fluent and wrong | whole sentences right, some that ivrit lost |
+  | stock turbo, `english` | loosely translated, or "..." | loose words right, sentences dropped |
+
+  So: the meaning from `he`, the English wording from `en`, and only where it is a plain phrase that fits what
+  is said round it. English that appears in `en` alone, over a stretch `he` reads as sensible Hebrew, is made up.
+  Hebrew letters that make no word are often English heard by sound: say them aloud ("ודאבר" is "whatever").
+  A word that differs between `he` and `he~` (slowed) is uncertain: say so, don't pick one.
+- **Short pieces, 12 s, not 24.** On the same notes, pieces of up to 24 s lost a whole English sentence at the start
+  of a Hebrew stretch, in both readings; cut at 12 s it came back. It is the script's default (`--window`).
 - **A forced `--language` TRANSLATES foreign words instead of transcribing them.** Observed 2026-10-26 checking a
   French-accented robot's lines: with `language=english`, "Très cool!" came back as "Very cool!" every time, so two
   good takes were re-recorded for nothing. Before calling a mixed-language take wrong, transcribe it again with the
