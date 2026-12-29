@@ -14,7 +14,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOOK = os.path.join(HERE, "gmail_clean_links.py")
 sys.path.insert(0, HERE)
-from gmail_clean_links import to_html  # noqa: E402
+from mail_format import join_wraps, to_html  # noqa: E402
 
 APP = "mcp__01234567-89ab-cdef-0123-456789abcdef__"  # desktop app: connector UUID
 CLI = "mcp__claude_ai_Gmail__"
@@ -111,6 +111,68 @@ check("Hebrew is right-to-left, its link is not", to_html("שלום example.com\
 check("quoted wrapped link is unwrapped",
       to_html("https://www.google.com/url?q=http://example.com/x&source=gmail&ust=1&sa=E"),
       f"<p>{link('http://example.com/x')}</p>")
+
+print("hard-wrapped text (2026-12-29)")
+WRAPPED = (
+    "Hi Dan,\n\n"
+    "The numbers for Dallas and Tampa changed since the last version, because\n"
+    "two machines moved in December. Everything else is the same as what you\n"
+    "saw last week.\n\n"
+    "- The first item is long enough that the agent cut it in the middle of\n"
+    "  the sentence, like a comment in code\n"
+    "- The second item is short\n\n"
+    "Thanks,\nMeir"
+)
+JOINED = (
+    "Hi Dan,\n\n"
+    "The numbers for Dallas and Tampa changed since the last version, because two machines moved in "
+    "December. Everything else is the same as what you saw last week.\n\n"
+    "- The first item is long enough that the agent cut it in the middle of the sentence, like a comment in code\n"
+    "- The second item is short\n\n"
+    "Thanks,\nMeir"
+)
+check("joined, and nothing else moved", join_wraps(WRAPPED)[0], JOINED)
+check("joining twice changes nothing", join_wraps(JOINED), (JOINED, []))
+for name in ("send_message", "reply", "create_draft", "update_draft"):
+    out = run(CLI + name, {"body": WRAPPED})
+    check(name + " is stopped", bool(out) and out["permissionDecision"], "deny")
+check("the reason carries the joined text", JOINED in out["permissionDecisionReason"], True)
+check("which then passes", run(CLI + "reply", {"body": JOINED}), None)
+check("forwardText too", denied(APP + "forward", {"forwardText": WRAPPED}), True)
+out = run(APP + "reply", {"body": WRAPPED + "\n\nexample.com"})
+check("wrapped and with a link: one round trip fixes both",
+      to_html(JOINED + "\n\nexample.com") in out["permissionDecisionReason"], True)
+HEBREW = (
+    "אני רוצה לעדכן שהדוח של ינואר מוכן ונמצא באתר, והמספרים של דאלאס\n"
+    "ושל טמפה השתנו מאז הגרסה הקודמת כי שתי מכונות עברו מקום בדצמבר\n"
+    "וכל השאר נשאר כמו שהיה"
+)
+check("Hebrew", len(join_wraps(HEBREW)[1]), 2)
+BR = "<p>The numbers for Dallas and Tampa changed since the last version, because<br>two machines moved.</p>"
+out = run(APP + "send_message", {"htmlBody": BR})
+check("a <br> inside a sentence", bool(out) and "because" in out["permissionDecisionReason"], True)
+
+print("line breaks that are meant")
+for label, text in {
+    "one long line per paragraph": "x " * 200 + "\n\n" + "y " * 200,
+    "a list with no bullets, one thing per line":
+        "Paper, 2,000 sheets, for the drawing machine at the mall\nPens, 10-pack, black, for the drawing machine",
+    "address": "Sweet Robo\n1498 Example Street, West Haven, Connecticut 06516\nUnited States",
+    "a line, then a list": "Whenever they need someone at the machine do two things\n1. Enter the stock\n2. Check the door",
+    "commands, one per line":
+        "- git clone https://github.com/example/CRM.git C:\\Dev\\CRM and then open it\n- git clone the other one",
+    "a link on its own line": "Shared only with you, the read only file with the settings\nhttps://example.com/file",
+    "a link ends the line": "It is at https://github.com/example/kiosk-standard-long-name-here\nthis one is active",
+    "sign-off": "I will bring all of the papers with me tomorrow morning,\nMeir",
+    "sentences on their own lines": "I moved the two machines to the new account today.\nplease check them.",
+    "quoted mail": "> The numbers for Dallas and Tampa changed since the last version, because\n> two machines moved",
+    "log lines": "- 11:38 AM ET: declined, 01287 FAILURE CV\n- 11:39 AM ET: declined, 01287 FAILURE CV",
+}.items():
+    check(label, join_wraps(text), (text, []))
+check("html source newlines are not breaks", run(APP + "reply", {"htmlBody": BR.replace("<br>", "\n")}), None)
+check("one <div> per line is the way to keep them",
+      run(APP + "reply", {"htmlBody": BR.replace("<br>", "</div><div>")}), None)
+check("<pre> is left alone", run(APP + "reply", {"htmlBody": "<pre>" + WRAPPED + "</pre>"}), None)
 
 print("all passed" if not fails else f"{fails} FAILED")
 sys.exit(1 if fails else 0)

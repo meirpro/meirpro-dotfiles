@@ -194,6 +194,12 @@ characters ("why did you add line breaks at char line limits?"). Wrapping is a
 code-file habit; keep it to files whose own convention asks for it (source
 code, a repo's markdown, like this file).
 
+**For email this is enforced** (2026-12-29): the Gmail connector turns every
+newline into a visible line break, so `hooks/gmail_clean_links.py` refuses a
+mail with a cut sentence or a bare link in the plain body and hands back the
+fixed text to send. Any script that sends mail another way imports the same
+rules from `hooks/mail_format.py` (`join_wraps`, `to_html`).
+
 ## Browsers you open: headless, muted, closed
 
 Any browser you drive (Playwright, Puppeteer, chrome-devtools, a headless
@@ -289,7 +295,7 @@ while every rule above was in force. Prose did not hold, so these hooks
 
 | Hook                                             | Does                                                                                                                                                                                                       |
 | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `guard_tool_input.py` (PreToolUse, all tools)    | denies a credential-shaped value in any input; denies displaying a vault file; denies browser JS that decrypts a secrets API; denies shell writes of authored text                                         |
+| `guard_tool_input.py` (PreToolUse, all tools)    | denies a credential-shaped value in any input; denies displaying a vault file, or any file that holds a private key; denies browser JS that decrypts a secrets API; denies shell writes of authored text                                         |
 | `guard_tool_output.py` (PostToolUse, Bash + MCP) | redacts credentials from results (the transcript stores the redacted copy, measured), saves each to the vault and copies it to the user's clipboard; the model gets the vault path and a `user@host` label |
 | `guard_prompt.py` (UserPromptSubmit)             | when YOUR message contains a credential: saves it to the vault and reminds you it is in the transcript; never blocks                                                                                       |
 
