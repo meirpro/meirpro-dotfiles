@@ -136,12 +136,16 @@ check("joining twice changes nothing", join_wraps(JOINED), (JOINED, []))
 for name in ("send_message", "reply", "create_draft", "update_draft"):
     out = run(CLI + name, {"body": WRAPPED})
     check(name + " is stopped", bool(out) and out["permissionDecision"], "deny")
-check("the reason carries the joined text", JOINED in out["permissionDecisionReason"], True)
-check("which then passes", run(CLI + "reply", {"body": JOINED}), None)
+reason = out["permissionDecisionReason"]
+check("it tells the agent to rewrite, and where the breaks are",
+      ("Rewrite the message" in reason, "version, because | two machines" in reason), (True, True))
+check("it does not hand back a repaired text", "two machines moved in December. Everything" in reason, False)
+check("whole lines pass", run(CLI + "reply", {"body": JOINED}), None)
 check("forwardText too", denied(APP + "forward", {"forwardText": WRAPPED}), True)
 out = run(APP + "reply", {"body": WRAPPED + "\n\nexample.com"})
-check("wrapped and with a link: one round trip fixes both",
-      to_html(JOINED + "\n\nexample.com") in out["permissionDecisionReason"], True)
+reason = out["permissionDecisionReason"]
+check("wrapped and with a link: one message asks for both",
+      ("Rewrite the message" in reason, "in `htmlBody` WITHOUT `body`" in reason), (True, True))
 HEBREW = (
     "אני רוצה לעדכן שהדוח של ינואר מוכן ונמצא באתר, והמספרים של דאלאס\n"
     "ושל טמפה השתנו מאז הגרסה הקודמת כי שתי מכונות עברו מקום בדצמבר\n"
@@ -157,7 +161,7 @@ for label, text in {
     "one long line per paragraph": "x " * 200 + "\n\n" + "y " * 200,
     "a list with no bullets, one thing per line":
         "Paper, 2,000 sheets, for the drawing machine at the mall\nPens, 10-pack, black, for the drawing machine",
-    "address": "Sweet Robo\n1498 Example Street, West Haven, Connecticut 06516\nUnited States",
+    "address": "Example Company\n1498 Example Street, Springfield, Massachusetts 01101\nUnited States",
     "a line, then a list": "Whenever they need someone at the machine do two things\n1. Enter the stock\n2. Check the door",
     "commands, one per line":
         "- git clone https://github.com/example/CRM.git C:\\Dev\\CRM and then open it\n- git clone the other one",

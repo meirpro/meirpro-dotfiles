@@ -196,9 +196,9 @@ code, a repo's markdown, like this file).
 
 **For email this is enforced** (2026-12-29): the Gmail connector turns every
 newline into a visible line break, so `hooks/gmail_clean_links.py` refuses a
-mail with a cut sentence or a bare link in the plain body and hands back the
-fixed text to send. Any script that sends mail another way imports the same
-rules from `hooks/mail_format.py` (`join_wraps`, `to_html`).
+mail with a cut sentence and tells you to rewrite it, and refuses a link in the
+plain body and hands you the HTML. Any script that sends mail another way
+imports the same rules from `hooks/mail_format.py` (`cut_sentences`, `to_html`).
 
 ## Browsers you open: headless, muted, closed
 

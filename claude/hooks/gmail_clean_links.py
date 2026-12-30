@@ -23,11 +23,15 @@ whole but makes every newline a <br>, so a sentence the agent wrapped at 76
 characters stays wrapped for the reader. The rule was already written down
 (CLAUDE.md, "one line per point, no hard wraps") and nothing enforced it.
 
-WHAT IT DOES: when a plain field holds a link or a cut sentence, the call is
-denied and the reason carries the same message fixed, ready to resend: joined
-lines as the same field, or, with a link, converted to `htmlBody`. A <br>
-inside a sentence of `htmlBody` is denied with the places to fix. The rules
-themselves are in mail_format.py.
+WHAT IT DOES: the call is denied and the agent is told what to do.
+  * A cut sentence (a newline in a plain field, a <br> in `htmlBody`): the
+    reason names the places and the agent REWRITES its own message. The hook
+    does not join the lines for it (the user, 2026-12-30: "thats something the
+    ai should handle by instructing it"): only the writer knows which breaks
+    were meant.
+  * A link in a plain field: the reason carries the same text converted to
+    `htmlBody`, ready to resend. That is mechanical, nothing to judge.
+The rules themselves are in mail_format.py.
 
 WHY DENY AND NOT `updatedInput`: in auto mode a call whose input a hook changed
 is denied anyway ("a hook changed this call's input after auto mode reviewed
@@ -52,7 +56,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mail_format import LINK, html_cuts, join_wraps, to_html  # noqa: E402
+from mail_format import LINK, cut_sentences, html_cuts, to_html  # noqa: E402
 
 # The server segment is a connector UUID in the desktop app and
 # `claude_ai_Gmail` in the CLI, so the match is on the tool name plus one of
@@ -79,32 +83,31 @@ def refusal(tool: str, tool_input: dict) -> str | None:
         text = tool_input.get(field)
         if not isinstance(text, str):
             continue
-        joined, cuts = join_wraps(text)
-        link = LINK.search(text)
+        cuts, link = cut_sentences(text), LINK.search(text)
         if not cuts and not link:
             continue
-        why = ["Not sent."]
-        if cuts:
-            why.append(
-                f"`{field}` has line breaks in the middle of sentences ({shown(cuts)}). The reader sees every one "
-                "as a short chopped line. Write one line per paragraph or bullet, however long."
-            )
-        if link:
-            why.append(
-                f"`{field}` contains a link, and the Gmail connector would show the reader a long "
-                "https://www.google.com/url?q=... address instead of it. In `htmlBody` the text stays clean."
-            )
-        reason = " ".join(why)
         if markup.strip():
-            return f"{reason}\nMake the same call again with your `htmlBody` and WITHOUT `{field}`."
-        if link:
             return (
-                f"{reason}\nMake the same call again WITHOUT `{field}`, every other field unchanged, and with this "
-                f"as `htmlBody` (your text, converted):\n\n{to_html(joined)}"
+                f"Not sent. The plain `{field}` has a problem your `htmlBody` does not need: a link or a cut sentence. "
+                f"Make the same call again with your `htmlBody` and WITHOUT `{field}`."
+            )
+        linked = (
+            f"`{field}` contains a link, and the Gmail connector would show the reader a long "
+            "https://www.google.com/url?q=... address instead of it. In `htmlBody` the text stays clean."
+        )
+        if cuts:
+            where = f"in `{field}`, every other field unchanged"
+            if link:
+                where = f"in `htmlBody` WITHOUT `{field}`, one <p> per paragraph and each address in an <a>. {linked}"
+            return (
+                f"Not sent. You broke lines in the middle of sentences, the way code is wrapped ({shown(cuts)}). An "
+                "email has no line limit: the reader sees every one of those breaks as a short chopped line. Rewrite "
+                "the message with one line per paragraph or bullet, however long, and make the call again with it "
+                f"{where}. {ON_PURPOSE}"
             )
         return (
-            f"{reason} {ON_PURPOSE}\nMake the same call again, every other field unchanged, with this as "
-            f"`{field}` (your text, joined):\n\n{joined}"
+            f"Not sent. {linked}\nMake the same call again WITHOUT `{field}`, every other field unchanged, and with "
+            f"this as `htmlBody` (your text, converted):\n\n{to_html(text)}"
         )
     cuts = html_cuts(markup)
     if cuts:

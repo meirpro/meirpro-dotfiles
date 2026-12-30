@@ -7,10 +7,12 @@ One place for the rules, so every way of sending gives the reader the same mail:
 HARD WRAPS (2026-12-29). An agent writes prose the way it writes code and breaks
 the line every 70 to 80 characters. Measured with an unsent draft: the connector
 never cuts a long line, but it turns every newline in `body` into a <br>, so the
-reader gets short chopped lines. join_wraps() puts such sentences back on one
-line. It only touches a break in the MIDDLE of a sentence whose line was full:
-lists, addresses, sign-offs, quoted mail and one-thing-per-line stay as written.
-Checked against 126 plain bodies sent from this machine: none changed.
+reader gets short chopped lines. cut_sentences() finds them, and whoever wrote
+the mail is told to rewrite it (the user, 2026-12-30: that is the AI's job, not a
+guess by a script). Only a break in the MIDDLE of a sentence whose line was full
+counts: lists, addresses, sign-offs, quoted mail and one-thing-per-line do not.
+Checked against 126 plain bodies sent from this machine: none flagged.
+join_wraps() is for READING: Gmail cuts the plain copy of received mail.
 
 LINKS (2026-12-22): see gmail_clean_links.py.
 """
@@ -164,6 +166,11 @@ def join_wraps(text: str) -> tuple[str, list[str]]:
     return ("\n".join(out), cuts) if cuts else (text, cuts)
 
 
+def cut_sentences(text: str) -> list[str]:
+    """Where a sentence is broken over two lines, each as 'end | start'."""
+    return join_wraps(text)[1]
+
+
 def html_cuts(markup: str) -> list[str]:
     """The same cuts written as <br> in HTML. A newline in the source is only a
     space to the reader, and <pre> keeps its lines on purpose."""
@@ -171,4 +178,4 @@ def html_cuts(markup: str) -> list[str]:
     text = re.sub(r"\s+", " ", text)
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</?(?:p|div|li|ul|ol|h\d|blockquote)\b[^>]*>", "\n\n", text)
-    return join_wraps(html.unescape(re.sub(r"<[^>]+>", "", text)))[1]
+    return cut_sentences(html.unescape(re.sub(r"<[^>]+>", "", text)))
