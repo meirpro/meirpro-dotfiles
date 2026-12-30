@@ -332,6 +332,11 @@ if [[ $INSTALL_CHOICE =~ ^[23]$ ]]; then
     # that shells out to `claude` (claude-timed, cld) picks it up too.
     chmod +x "$REPO_DIR/claude/claude-wrapper"
     create_symlink "$REPO_DIR/claude/claude-wrapper" "$HOME/bin/claude" "claude wrapper (~/bin/claude → claude-wrapper)"
+
+    # claude-settings on PATH, so `! claude-settings check` / `absorb` work
+    # typed at the prompt; it was only reachable by full path before.
+    chmod +x "$REPO_DIR/claude/bin/claude-settings"
+    create_symlink "$REPO_DIR/claude/bin/claude-settings" "$HOME/bin/claude-settings" "claude-settings (~/bin/claude-settings)"
     echo
 
     # Copy template files (don't symlink these - user needs to customize)
