@@ -65,7 +65,9 @@ Comments come from an online service, never from the user's own connection: don'
 ### Summarize a video
 
 1. **Default:** get the transcript and summarize it yourself. It's free, and enough whenever the point is what was said.
-2. **When what's on screen matters** (a silent demo, slides, code): Google's Gemini watches the video itself from its public link. The Gemini API takes the YouTube URL as a `video` input; it's in preview at no charge, up to 8 hours of video a day on the free tier, public videos only ([docs](https://ai.google.dev/gemini-api/docs/video-understanding), read 2026-12-30). It needs a key from Google AI Studio in `GEMINI_API_KEY`. No key set: say so and offer it, don't sign in for the user. Not tried here yet.
+2. **When what's on screen matters** (a silent demo, slides, code, "what does it show?"): `yt-watch "<link>" ["question"]`. Google's Gemini watches the video itself from its public link and answers; without a question it summarizes. About 2 minutes for a 5-minute video (2026-12-30), so run it in the background for long ones. Free tier: up to 8 hours of video a day, public videos only ([docs](https://ai.google.dev/gemini-api/docs/video-understanding)).
+   - The tool is `watch/main.swift` here; `watch/build.sh` builds it into `~/.local/bin`. Its key is in the macOS Keychain in an item only that build can open, and it never prints it. Don't try to read the key another way, and don't rebuild without need: a new build has to be given the key again.
+   - "No key to use": the user opens AI Studio → API keys, copies the `yt-watch` key (or makes one), and `yt-watch store` takes it from the clipboard and empties it. Never screenshot or read that page while a full key shows.
 3. YouTube's own **Ask** button (its AI summary, on select videos) has no documented API: it's for the user to click.
 
 Say which one a summary came from.
