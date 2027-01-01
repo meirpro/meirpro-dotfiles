@@ -55,6 +55,7 @@
     "google-cloud-storage@claude-plugins-official": false
   },
   "env": {
+    "DISABLE_ERROR_REPORTING": "1",
     "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
     "CLAUDE_CODE_ENABLE_TELEMETRY": "0"
   },
